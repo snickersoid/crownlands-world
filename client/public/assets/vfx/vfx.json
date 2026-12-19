@@ -1,0 +1,134 @@
+{
+ "slash_blue": {
+  "url": "assets/vfx/slash_blue.webp",
+  "cols": 6,
+  "rows": 3,
+  "n": 18,
+  "fps": 24,
+  "blend": "add",
+  "size": 3.2,
+  "aspect": 0.84,
+  "src": "opengameart.org/content/weapon-slash-effect (CC0)"
+ },
+ "slash_gold": {
+  "url": "assets/vfx/slash_gold.webp",
+  "cols": 6,
+  "rows": 3,
+  "n": 18,
+  "fps": 24,
+  "blend": "add",
+  "size": 3.2,
+  "aspect": 0.84,
+  "src": "opengameart.org/content/weapon-slash-effect (CC0)"
+ },
+ "slash_fire": {
+  "url": "assets/vfx/slash_fire.webp",
+  "cols": 6,
+  "rows": 3,
+  "n": 18,
+  "fps": 24,
+  "blend": "add",
+  "size": 3.2,
+  "aspect": 0.84,
+  "src": "opengameart.org/content/weapon-slash-effect (CC0)"
+ },
+ "impact_white": {
+  "url": "assets/vfx/impact_white.webp",
+  "cols": 8,
+  "rows": 2,
+  "n": 16,
+  "fps": 30,
+  "blend": "add",
+  "size": 2.2,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "impact_gold": {
+  "url": "assets/vfx/impact_gold.webp",
+  "cols": 8,
+  "rows": 2,
+  "n": 16,
+  "fps": 30,
+  "blend": "add",
+  "size": 2.8,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "hurt_slash": {
+  "url": "assets/vfx/hurt_slash.webp",
+  "cols": 8,
+  "rows": 2,
+  "n": 16,
+  "fps": 28,
+  "blend": "normal",
+  "size": 1.8,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "blue_burst": {
+  "url": "assets/vfx/blue_burst.webp",
+  "cols": 8,
+  "rows": 4,
+  "n": 28,
+  "fps": 40,
+  "blend": "add",
+  "size": 2.4,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "dust": {
+  "url": "assets/vfx/dust.webp",
+  "cols": 8,
+  "rows": 8,
+  "n": 64,
+  "fps": 60,
+  "blend": "normal",
+  "size": 2.0,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "smoke_dark": {
+  "url": "assets/vfx/smoke_dark.webp",
+  "cols": 8,
+  "rows": 8,
+  "n": 64,
+  "fps": 50,
+  "blend": "normal",
+  "size": 2.2,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/rpg-vfx-pack (CC0)"
+ },
+ "blood_01": {
+  "url": "assets/vfx/blood_01.webp",
+  "cols": 4,
+  "rows": 4,
+  "n": 15,
+  "fps": 28,
+  "blend": "normal",
+  "size": 1.6,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/animated-particle-effects-2 (CC0)"
+ },
+ "blood_03": {
+  "url": "assets/vfx/blood_03.webp",
+  "cols": 4,
+  "rows": 4,
+  "n": 15,
+  "fps": 28,
+  "blend": "normal",
+  "size": 1.6,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/animated-particle-effects-2 (CC0)"
+ },
+ "blood_05": {
+  "url": "assets/vfx/blood_05.webp",
+  "cols": 4,
+  "rows": 4,
+  "n": 14,
+  "fps": 28,
+  "blend": "normal",
+  "size": 1.6,
+  "aspect": 1.0,
+  "src": "opengameart.org/content/animated-particle-effects-2 (CC0)"
+ }
+}

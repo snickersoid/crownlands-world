@@ -1,0 +1,10 @@
+[Unit]
+Description=Crownlands: проверка закона сохранения экономики (только чтение)
+After=docker.service
+
+[Service]
+Type=oneshot
+# код выхода 1 (предупреждения) и 2 (нарушение) — не сбой юнита, итог читается из журнала
+SuccessExitStatus=1 2
+ExecStart=/bin/sh -c 'cd /root/projects/crownlands-world && /usr/bin/node tools/conservation-check.mjs --since 24h --line >> /root/work/conservation-audit/nightly.log 2>&1; /usr/bin/node tools/conservation-check.mjs --since 24h --json > /root/work/conservation-audit/last.json 2>&1; true'
+Nice=10

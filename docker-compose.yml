@@ -1,0 +1,65 @@
+# Закрытая бета открытого мира «Новые Земли» под ботом @CrownLandsBot (владелец 12.10.2026).
+# Отдельная копия со стейджа Survivors, снимок 12.10.2026 18:59: свой код (client/, mp-server/), свои данные (mp-data/).
+# Доступ: владелец, Олег, Дрон (VITE_ALLOWED_IDS). Наружу только порт 3074, его пускает nginx.world.conf лишь с сервера 46.
+# Сборка и запуск: cd /root/projects/crownlands-world && docker compose up -d --build
+services:
+  lands-world-mp:
+    build:
+      context: ./mp-server
+    image: crownlands-world-mp:latest
+    container_name: lands-world-mp
+    extra_hosts:
+      - "tonapi.io:172.23.0.1"   # 08.11 tonapi по IPv6 через tonapi6-relay (на IPv4 429)
+    restart: unless-stopped
+    env_file:
+      - ./mp.env
+    environment:
+      - TZ=Europe/Moscow
+      # Дрон 31.10: "1" вместе с обнулением на старте игры — у разработчиков нет привилегий (и VITE_NO_DEV ниже)
+      - KINGDOMS_NO_DEV=1
+    volumes:
+      - ./mp-data:/data
+      # RT-OPEN-1213: ключ внутреннего эндпоинта rt-open (только чтение)
+      - /root/.secrets/rt-open.key:/run/secrets/rt-open.key:ro
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  lands-world-web:
+    build:
+      context: ./client
+      dockerfile: Dockerfile.world
+      args:
+        VITE_BASE: /lands-world/
+        VITE_MP_PATH: "/lands-mp/"
+        VITE_ALLOWED_IDS: ""   # релиз 31.10.2026: список закрытой беты снят, вход всем (WORLD_OPEN в mp.env)
+        VITE_NO_DEV: "1"   # Дрон 31.10: "1" вместе с обнулением на старте игры (и KINGDOMS_NO_DEV выше)
+    image: crownlands-world-web:latest
+    container_name: lands-world-web
+    restart: unless-stopped
+    volumes:
+      # Claude 22.10 (Алексей): Цитадель — отдельный модуль (cit/citadel.js, модели, звуки) из этой папки; её выкладка не пересобирает бету
+      - ./cit-live:/usr/share/nginx/html/cit:ro
+      # Claude 16.11 (Олег): ролик кресла погружения в недрах (uwv/corp-ru|en.mp4) — вне образа
+      - ./uw-live:/usr/share/nginx/html/uwv:ro
+    depends_on:
+      - lands-world-mp
+    ports:
+      - "0.0.0.0:3074:80"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # Claude 18.11: шлюз мира. /lands-mp/ с 46 идёт сюда (136:3073) напрямую в lands-world-mp, мимо lands-world-web,
+  # чтобы пересборка веба не роняла мир. Конфиг mp-gw/default.conf. Откат: rollback-mpgw-20261118.sh
+  lands-mp-gw:
+    image: nginx:1.27-alpine
+    container_name: lands-mp-gw
+    restart: unless-stopped
+    volumes:
+      - ./mp-gw/default.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "0.0.0.0:3073:80"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }

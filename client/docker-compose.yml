@@ -1,0 +1,29 @@
+services:
+  crownville-survivors-web:
+    build:
+      context: .
+      args:
+        VITE_BASE: /survivors/
+        VITE_COMING_SOON: "false"
+    image: crownville-survivors-web:latest
+    container_name: crownville-survivors-web
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:3071:80"
+
+  crownville-survivors-bot:
+    build:
+      context: ../bot
+    image: crownville-survivors-bot:latest
+    container_name: crownville-survivors-bot
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      WEB_APP_URL: ${WEB_APP_URL}
+      TASK_ADMIN_IDS: "<ADMIN_TG_ID>,<ADMIN_TG_ID>,446223925"
+      TASKS_DIR: /app/bot-tasks
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ../bot-tasks:/app/bot-tasks
+    depends_on:
+      - crownville-survivors-web

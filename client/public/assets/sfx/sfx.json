@@ -1,0 +1,123 @@
+{
+ "swing": [
+  "assets/sfx/swing_0.mp3",
+  "assets/sfx/swing_1.mp3",
+  "assets/sfx/swing_2.mp3",
+  "assets/sfx/swing_3.mp3",
+  "assets/sfx/swing_4.mp3",
+  "assets/sfx/swing_5.mp3",
+  "assets/sfx/swing_6.mp3"
+ ],
+ "swing_heavy": [
+  "assets/sfx/swing_heavy_0.mp3",
+  "assets/sfx/swing_heavy_1.mp3",
+  "assets/sfx/swing_heavy_2.mp3",
+  "assets/sfx/swing_heavy_3.mp3",
+  "assets/sfx/swing_heavy_4.mp3"
+ ],
+ "hit_flesh": [
+  "assets/sfx/hit_flesh_0.mp3",
+  "assets/sfx/hit_flesh_1.mp3",
+  "assets/sfx/hit_flesh_2.mp3",
+  "assets/sfx/hit_flesh_3.mp3"
+ ],
+ "hit_flesh_heavy": [
+  "assets/sfx/hit_flesh_heavy_0.mp3",
+  "assets/sfx/hit_flesh_heavy_1.mp3",
+  "assets/sfx/hit_flesh_heavy_2.mp3"
+ ],
+ "hit_bone": [
+  "assets/sfx/hit_bone_0.mp3",
+  "assets/sfx/hit_bone_1.mp3",
+  "assets/sfx/hit_bone_2.mp3",
+  "assets/sfx/hit_bone_3.mp3"
+ ],
+ "kill": [
+  "assets/sfx/kill_0.mp3",
+  "assets/sfx/kill_1.mp3"
+ ],
+ "bones": [
+  "assets/sfx/bones_0.mp3",
+  "assets/sfx/bones_1.mp3",
+  "assets/sfx/bones_2.mp3",
+  "assets/sfx/bones_3.mp3"
+ ],
+ "clash": [
+  "assets/sfx/clash_0.mp3",
+  "assets/sfx/clash_1.mp3",
+  "assets/sfx/clash_2.mp3",
+  "assets/sfx/clash_3.mp3"
+ ],
+ "hurt": [
+  "assets/sfx/hurt_0.mp3",
+  "assets/sfx/hurt_1.mp3",
+  "assets/sfx/hurt_2.mp3",
+  "assets/sfx/hurt_3.mp3",
+  "assets/sfx/hurt_4.mp3"
+ ],
+ "arrow_hit": [
+  "assets/sfx/arrow_hit_0.mp3",
+  "assets/sfx/arrow_hit_1.mp3",
+  "assets/sfx/arrow_hit_2.mp3"
+ ],
+ "bow": [
+  "assets/sfx/bow_0.mp3",
+  "assets/sfx/bow_1.mp3"
+ ],
+ "arrow_fly": [
+  "assets/sfx/arrow_fly_0.mp3",
+  "assets/sfx/arrow_fly_1.mp3",
+  "assets/sfx/arrow_fly_2.mp3"
+ ],
+ "growl": [
+  "assets/sfx/growl_0.mp3",
+  "assets/sfx/growl_1.mp3",
+  "assets/sfx/growl_2.mp3",
+  "assets/sfx/growl_3.mp3",
+  "assets/sfx/growl_4.mp3"
+ ],
+ "beast_hurt": [
+  "assets/sfx/beast_hurt_0.mp3",
+  "assets/sfx/beast_hurt_1.mp3",
+  "assets/sfx/beast_hurt_2.mp3",
+  "assets/sfx/beast_hurt_3.mp3"
+ ],
+ "giant": [
+  "assets/sfx/giant_0.mp3",
+  "assets/sfx/giant_1.mp3",
+  "assets/sfx/giant_2.mp3"
+ ],
+ "shade": [
+  "assets/sfx/shade_0.mp3",
+  "assets/sfx/shade_1.mp3",
+  "assets/sfx/shade_2.mp3"
+ ],
+ "roar": [
+  "assets/sfx/roar_0.mp3",
+  "assets/sfx/roar_1.mp3",
+  "assets/sfx/roar_2.mp3",
+  "assets/sfx/roar_3.mp3"
+ ],
+ "whoosh": [
+  "assets/sfx/whoosh_0.mp3",
+  "assets/sfx/whoosh_1.mp3",
+  "assets/sfx/whoosh_2.mp3",
+  "assets/sfx/whoosh_3.mp3"
+ ],
+ "thud": [
+  "assets/sfx/thud_0.mp3",
+  "assets/sfx/thud_1.mp3",
+  "assets/sfx/thud_2.mp3",
+  "assets/sfx/thud_3.mp3"
+ ],
+ "grab": [
+  "assets/sfx/grab_0.mp3",
+  "assets/sfx/grab_1.mp3",
+  "assets/sfx/grab_2.mp3"
+ ],
+ "rattle": [
+  "assets/sfx/rattle_0.mp3",
+  "assets/sfx/rattle_1.mp3",
+  "assets/sfx/rattle_2.mp3"
+ ]
+}

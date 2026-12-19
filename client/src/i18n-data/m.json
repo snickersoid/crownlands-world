@@ -1,0 +1,17 @@
+{
+  "m.load-error": {
+    "en": "Loading error — pull down to refresh",
+    "ru": "Ошибка загрузки — потяни вниз, чтобы обновить",
+    "es": "Error de carga — desliza hacia abajo para actualizar",
+    "pt": "Erro de carregamento — puxe para baixo para atualizar",
+    "zh": "加载错误 — 下拉刷新",
+    "ja": "読み込みエラー — 下に引いて更新",
+    "ko": "로딩 오류 — 아래로 당겨 새로고침",
+    "hi": "लोडिंग त्रुटि — रीफ़्रेश करने के लिए नीचे खींचें",
+    "id": "Kesalahan memuat — tarik ke bawah untuk menyegarkan",
+    "vi": "Lỗi tải — kéo xuống để làm mới",
+    "ar": "خطأ في التحميل — اسحب للأسفل للتحديث",
+    "tr": "Yükleme hatası — yenilemek için aşağı çekin",
+    "de": "Ladefehler — zieh nach unten zum Aktualisieren"
+  }
+}

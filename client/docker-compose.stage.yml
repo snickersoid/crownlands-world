@@ -1,0 +1,14 @@
+services:
+  crownville-survivors-web-stage:
+    build:
+      context: .
+      dockerfile: Dockerfile.stage
+      args:
+        VITE_BASE: /survivors-stage/
+        VITE_MP_PATH: "/mps/"
+        VITE_ALLOWED_IDS: "<ADMIN_TG_ID>,<ADMIN_TG_ID>,446223925"
+    image: crownville-survivors-web-stage:latest
+    container_name: crownville-survivors-web-stage
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:3072:80"
