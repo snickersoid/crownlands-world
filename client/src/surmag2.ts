@@ -23,6 +23,9 @@ export interface S2Host {
   fenceKnock(toLv: number | null, times: number): void;
   shake(a: number, d: number): void;
   post(body: Record<string, unknown>): Promise<S2View | null>;
+  /** MESHY-NPC 20.12: своя земля лорда (для 3D-Пронзателя) и вставка модели. */
+  home?(): pc.Vec3 | null;
+  inst?(res: pc.ContainerResource): pc.Entity;
 }
 
 // центры материков на шаре (NL_GEO.centers на сервере, те же оси, что у участков)
@@ -31,6 +34,9 @@ export const S2_CENTERS: Record<string, [number, number, number]> = {
 };
 const CONT_ORDER = ['bor', 'niva', 'kryazh'];
 const DEMON_URL = 'assets/models/surmag3d.glb';
+// MESHY-NPC 20.12 (Олег): Пронзатель в мире — огромная баллиста Meshy у своей земли лорда, смотрит на Кагун.
+// 20.12 v2: модель по концепту Flow — огромный арбалет на колёсной платформе
+const PZ_URL = 'assets/models/pronzatel.glb', PZ_SC = 6, PZ_LIFT = 0.617 * 6, PZ_TOP = 7.4, PZ_FWD_SIGN = 1, PZ_OFF = 22, PZ_SEE = 450, PZ_TAG = 90;
 const MODEL_H = 4, SC = 20;     // рост модели 4 м; в полёте ×20 ≈ 80 м
 const ALT = 30, ORB_R = 240, ORB_T = 50;    // высота ступней, радиус и период круга над землёй лорда (виден над горизонтом)
 const contName = (c: string | null | undefined): string => (c ? t('k.cont_' + c) : '');
@@ -71,6 +77,11 @@ export class Surmag2 {
   private camHold = 0;                     // сколько ещё секунд камера смотрит на демона
   private lookKey = '';
   private lastDt = 0.016;
+  private pzRes: pc.ContainerResource | null = null;   // MESHY-NPC 20.12
+  private pzE: pc.Entity | null = null;
+  private pzLoading = false;
+  private pzDir: pc.Vec3 | null = null;
+  private pzAt = 0;
   constructor(private h: S2Host) {}
 
   /** Камера игры смотрит под ноги — небо за кадром. На прилёте к лорду (7 с) и пока раскрыта грудь камера плавно
@@ -154,6 +165,7 @@ export class Surmag2 {
     if (!n) return;
     const now = this.now();
     this.mapTags(now);
+    this.pzTick();   // MESHY-NPC 20.12
     const w = this.where(now);
     const hd = this.h.heroDir();
     const show = !this.h.busy() && w.mode !== 'gone' && w.mode !== 'rise' && (w.mode === 'hover' ? w.c === n.my || hd.dot(w.d) > 0.93 : hd.dot(w.d) > 0.9);
@@ -257,6 +269,50 @@ export class Surmag2 {
     this.h.tag('s2-me', w.d.clone().mulScalar(R + 120), `<div style="font:900 22px system-ui;text-shadow:0 0 6px #f40,0 1px 3px #000">👹</div>`, 1e7);
   }
 
+  // ---------- MESHY-NPC 20.12: Пронзатель в мире ----------
+  private pzSpot(home: pc.Vec3): pc.Vec3 {
+    const up = home.clone().normalize(), kag = v3(S2_CENTERS.kagun!);
+    let side = new pc.Vec3().cross(up, kag);
+    if (side.lengthSq() < 1e-6) side = new pc.Vec3().cross(up, Math.abs(up.y) < 0.9 ? pc.Vec3.UP : pc.Vec3.RIGHT);
+    side.normalize();
+    return up.add(side.mulScalar(PZ_OFF / this.h.R)).normalize();
+  }
+  private pzTick(): void {
+    const n = this.net;
+    if (!n || !n.my || !this.h.home || !this.h.inst) return;
+    if (!this.pzDir) { const hm = this.h.home(); if (!hm) return; this.pzDir = this.pzSpot(hm); }
+    const d = this.pzDir, hd = this.h.heroDir(), R = this.h.R;
+    const near = hd.dot(d) > Math.cos(PZ_SEE / R);
+    if (!near || this.h.busy() || this.h.mapMode()) { if (this.pzE) this.pzE.enabled = false; return; }
+    if (Date.now() - this.pzAt > 60000 && !this.win) { this.pzAt = Date.now(); void this.h.post({ op: 'view' }).then((r) => { if (r && r.ok && !this.win) this.view = r; }); }
+    if (!this.pzE) {
+      if (!this.pzRes) { if (!this.pzLoading) { this.pzLoading = true; void this.h.loadGlb(PZ_URL).then((r) => { this.pzRes = r; }).catch(() => undefined).finally(() => { this.pzLoading = false; }); } return; }
+      const e = this.h.inst(this.pzRes), root = new pc.Entity('s2-pz');
+      e.setLocalScale(PZ_SC, PZ_SC, PZ_SC); e.setLocalPosition(0, PZ_LIFT, 0); e.setLocalEulerAngles(0, -90, 0);   // в модели болт смотрит в −X, низ на −0.646
+      root.addChild(e); this.h.app.root.addChild(root);
+      const up = d.clone(), kag = v3(S2_CENTERS.kagun!);
+      const fwd = kag.clone().sub(up.clone().mulScalar(up.dot(kag)));
+      root.setPosition(d.clone().mulScalar(R + this.h.ground(d) - 0.15));
+      const m = new pc.Mat4().setLookAt(pc.Vec3.ZERO, fwd.lengthSq() > 1e-6 ? fwd.normalize().mulScalar(PZ_FWD_SIGN) : new pc.Vec3(1, 0, 0), up);
+      root.setRotation(new pc.Quat().setFromMat4(m));
+      this.pzE = root;
+    }
+    this.pzE.enabled = true;
+    const z = this.view?.pz?.[n.my];
+    if (z && hd.dot(d) > Math.cos(PZ_TAG / R)) {
+      const st = z.done ? '✅' : Math.floor(z.got / Math.max(1, z.need) * 100) + '%';
+      this.h.tag('s2-pz', d.clone().mulScalar(R + this.h.ground(d) + PZ_TOP + 2), `<div style="font:800 12px system-ui,sans-serif;color:#ffd98a;text-shadow:0 1px 3px #000">🗜️ ${t('k.s2_pz')} · ${st}</div>`, PZ_TAG);
+    }
+  }
+  /** Откуда летит копьё: из Пронзателя, если он рядом. */
+  private pzMuzzle(): pc.Vec3 | null {
+    const e = this.pzE;
+    if (!e || !e.enabled || !this.pzDir) return null;
+    const p = e.getPosition();
+    if (p.distance(this.h.heroPos()) > 320) return null;
+    return p.clone().add(this.pzDir.clone().mulScalar(PZ_TOP * 0.8));
+  }
+
   // ---------- Пронзатель: кнопка и окно ----------
   private btnShow(): void {
     if (this.btn || typeof document === 'undefined' || !this.net) return;
@@ -334,7 +390,7 @@ export class Surmag2 {
 
   // ---------- Копьё: от лорда к демону ----------
   private fireFx(hit: boolean): void {
-    const app = this.h.app, a = this.h.heroPos().clone().add(this.h.heroDir().clone().mulScalar(6));
+    const app = this.h.app, a = this.pzMuzzle() ?? this.h.heroPos().clone().add(this.h.heroDir().clone().mulScalar(6));   // MESHY-NPC 20.12: копьё из Пронзателя
     const b = this.root?.enabled ? this.chestP() : a.clone().add(this.h.heroDir().clone().mulScalar(220));
     if (!hit) b.add(new pc.Vec3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).mulScalar(60));
     if (!this.spearM) { const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(0.25, 0.2, 0.15); m.emissive = new pc.Color(0.6, 0.45, 0.2); m.update(); this.spearM = m; }
@@ -356,5 +412,5 @@ export class Surmag2 {
       if (s.t >= 1.3) { s.e.destroy(); this.spears.splice(i, 1); }
     }
   }
-  destroy(): void { this.root?.destroy(); this.root = null; this.heart?.destroy(); this.heart = null; this.halo?.destroy(); this.halo = null; this.btn?.remove(); this.btn = null; this.close(); for (const s of this.spears) s.e.destroy(); this.spears = []; }
+  destroy(): void { this.pzE?.destroy(); this.pzE = null; this.root?.destroy(); this.root = null; this.heart?.destroy(); this.heart = null; this.halo?.destroy(); this.halo = null; this.btn?.remove(); this.btn = null; this.close(); for (const s of this.spears) s.e.destroy(); this.spears = []; }
 }

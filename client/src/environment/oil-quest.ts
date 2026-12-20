@@ -16,7 +16,9 @@ export const OILQ_ON = true;
 /** Олег 12.11: пока только для троих — Олег, Дрон, Алексей (на сервере — req.ids у c3_*). */
 export const OILQ_IDS = new Set<string>(['<ADMIN_TG_ID>', '446223925', '<ADMIN_TG_ID>']);
 const KEY = 'surv:kw-oilq-v1';
-const NPC_URL = 'assets/models/worker_peasant.glb?v=3';   // PERF2 27.11: тот же адрес, что у работника в models.ts — модель (435 КБ) не качается второй раз
+const NPC_URL = 'assets/models/surveyor.glb';   // MESHY-NPC 20.12 (Олег): Маркшейдер как в сериале Ингрид и Эрика — Meshy по эталону M1_mark_a, риг 1,8 м + «дышит и оглядывается»; был worker_peasant
+const NPC_SC = 1.12;
+// было: const NPC_URL = 'assets/models/worker_peasant.glb?v=3';   // PERF2 27.11: тот же адрес, что у работника в models.ts — модель (435 КБ) не качается второй раз
 const NPC_R = 6;              // м — подойти к Маркшейдеру
 const MERCH_R = 25;           // м — торговец рядом (он медленно отъезжает; сервер пускает покупки с 45 м)
 const DIG_S = 3, DIG_N = 5, DIG_CD = 20;    // копка: 3 с, +5 песка, пауза 20 с
@@ -92,12 +94,16 @@ export class OilQuest {
     void this.h.loadGlb(NPC_URL).then((res) => {
       if (!res || this.destroyed || !this.npcDir) return;
       const e = this.h.inst(res); const root = new pc.Entity('kw-oilq-npc', this.h.app);
+      const anims = (res as unknown as { animations?: pc.Asset[] }).animations || [];   // MESHY-NPC 20.12
+      const nm = (a: pc.Asset): string => String((a.resource as pc.AnimTrack | null)?.name || a.name || '');
+      const clip = anims.find((a) => /breathe|look/i.test(nm(a))) || anims.find((a) => /idle/i.test(nm(a))) || anims[0];
+      if (clip?.resource) { e.addComponent('anim', { activate: true }); e.anim!.assignAnimation('idle', clip.resource as pc.AnimTrack); }
       root.addChild(e); this.h.app.root.addChild(root);
       const d = this.npcDir, up = d.clone();
       root.setPosition(d.clone().mulScalar(this.h.R + this.h.ground(d)));
       const fwd = (this.h.kagunCenter() ?? up).clone().sub(up.clone().mulScalar(up.dot(this.h.kagunCenter() ?? up))).normalize().mulScalar(-1);
       const m = new pc.Mat4().setLookAt(pc.Vec3.ZERO, fwd.lengthSq() > 0.5 ? fwd : new pc.Vec3(1, 0, 0), up);
-      root.setRotation(new pc.Quat().setFromMat4(m)); root.setLocalScale(1.15, 1.15, 1.15);
+      root.setRotation(new pc.Quat().setFromMat4(m)); root.setLocalScale(NPC_SC, NPC_SC, NPC_SC);   // MESHY-NPC 20.12: было 1.15 у крестьянина
       this.npc = root;
     });
   }
