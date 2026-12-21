@@ -35,7 +35,6 @@ export const S2_CENTERS: Record<string, [number, number, number]> = {
 const CONT_ORDER = ['bor', 'niva', 'kryazh'];
 const DEMON_URL = 'assets/models/surmag3d.glb';
 // MESHY-NPC 20.12 (Олег): Пронзатель в мире — огромная баллиста Meshy у своей земли лорда, смотрит на Кагун.
-// 20.12 v2: модель по концепту Flow — огромный арбалет на колёсной платформе
 const PZ_URL = 'assets/models/pronzatel.glb', PZ_SC = 6, PZ_LIFT = 0.617 * 6, PZ_TOP = 7.4, PZ_FWD_SIGN = 1, PZ_OFF = 22, PZ_SEE = 450, PZ_TAG = 90;
 const MODEL_H = 4, SC = 20;     // рост модели 4 м; в полёте ×20 ≈ 80 м
 const ALT = 30, ORB_R = 240, ORB_T = 50;    // высота ступней, радиус и период круга над землёй лорда (виден над горизонтом)
@@ -288,7 +287,7 @@ export class Surmag2 {
     if (!this.pzE) {
       if (!this.pzRes) { if (!this.pzLoading) { this.pzLoading = true; void this.h.loadGlb(PZ_URL).then((r) => { this.pzRes = r; }).catch(() => undefined).finally(() => { this.pzLoading = false; }); } return; }
       const e = this.h.inst(this.pzRes), root = new pc.Entity('s2-pz');
-      e.setLocalScale(PZ_SC, PZ_SC, PZ_SC); e.setLocalPosition(0, PZ_LIFT, 0); e.setLocalEulerAngles(0, -90, 0);   // в модели болт смотрит в −X, низ на −0.646
+      e.setLocalScale(PZ_SC, PZ_SC, PZ_SC); e.setLocalPosition(0, PZ_LIFT, 0); e.setLocalEulerAngles(0, -90, 0);   // в модели болт смотрит в −X, низ на −0.617
       root.addChild(e); this.h.app.root.addChild(root);
       const up = d.clone(), kag = v3(S2_CENTERS.kagun!);
       const fwd = kag.clone().sub(up.clone().mulScalar(up.dot(kag)));
