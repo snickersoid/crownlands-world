@@ -279,7 +279,7 @@ export class Bears {
     if (m.slot >= 0 && this.arc(m.dir, H.heroDir()) < 60) H.floatText(this.pos(m, this.hgt(m) + 0.5), `${r.dmg}`, '#ffb070', false);
     if (m.hp <= 0) { this.die(m, false); return r.dmg; }
     if (m.grudge.flee(m.me)) { m.foe = from; this.set(m, 'flee'); this.sound(this.hurtSnd, m, 0.8); }
-    else if (m.mode === 'roam' || m.mode === 'idle' || m.mode === 'back' || m.mode === 'prowl') { m.foe = from; this.set(m, 'fight'); m.roar = 1; this.sound(this.roarSnd, m, 0.9); }
+    else if (m.mode === 'roam' || m.mode === 'idle' || m.mode === 'back') { m.foe = from; this.set(m, 'fight'); m.roar = 1; this.sound(this.roarSnd, m, 0.9); }   // BEAR-TGT 21.12 (Дрон <- Kylagin): в prowl медведь уже выбрал лорда - добыча его не перебивает, иначе дёргается между целями
     return r.dmg;
   }
   aimPoint(from: pc.Vec3, maxSq: number): pc.Vec3 | null {
