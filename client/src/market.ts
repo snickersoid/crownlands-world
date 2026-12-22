@@ -46,7 +46,7 @@ const NOWH_N = (): number => WH_LOT_N[Math.min(WH_LOT_N.length, sqLv()) - 1]!;
 const WH_LOT_K = [1, 1, 3, 5, 10];   // Дрон 09.11: 3 ур. — 3, 4 ур. — 5, 5 ур. — 10; лотов со склада по уровню склада, на всех рынках (server: slaves.mjs WH_LOT_K)
 const NOWH_K = (): number => WH_LOT_K[Math.min(WH_LOT_K.length, sqLv()) - 1]!;   // Дрон 09.11 (3): число лотов — по складу на участке
 const GOODS = ['mat:mine', 'mat:saw', 'mat:mill'];
-const G_NM: Record<string, [string, string]> = { 'mat:mine': ['Металл', 'Metal'], 'mat:saw': ['Доски', 'Planks'], 'mat:mill': ['Готовая еда', 'Food'], wood: ['Дерево', 'Wood'], ore: ['Руда', 'Ore'], food: ['Еда', 'Food'] };   // MKT-CV
+const G_NM: Record<string, [string, string]> = { 'mat:mine': ['Металл', 'Metal'], 'mat:saw': ['Доски', 'Planks'], 'mat:mill': ['Готовая еда', 'Food'], wood: ['Брёвна', 'Logs'], ore: ['Руда', 'Ore'], food: ['Еда', 'Food'] };   // MKT-CV
 // MKT-CRS (Дрон 24.11: «на рынке будет продаваться всё переработанное, 4 вида каждого ресурса»): сорта I…IV по строкам —
 // металл / сталь / серебро / золото, доски / дуб / тис / бакаут, еда / сыр / мёд / пряности, четыре кожи. Сорт I — прежние mat:* (из рук/склада),
 // II…IV и кожа — ресурсы сортов из сумки (craftSt().rs, плюс склад участка wr): выставляются из сумки, купленное и снятое — в сумку.

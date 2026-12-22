@@ -18,7 +18,7 @@ const HUB = {
 };
 
 const INFO: Record<string, ResInfo> = {
-  'i:wood': { ic: '🪵', ru: 'Дерево', en: 'Wood',
+  'i:wood': { ic: '🪵', ru: 'Брёвна', en: 'Logs',
     use: ['Нужно на острове: для заданий мастеров (по 200 и 500), 100 на квадрате открывают питомца.', 'Island quests: for the masters\' tasks (200 and 500 each), 100 on your square unlock the pet.'],
     where: ['Лесная зона на Острове Нубов.', 'The forest zone on Noob Island.'],
     route: [HUB.isle, S('🌲', 'Найди светящуюся зону с брёвнами', 'Find the glowing zone with logs'), HUB.hands, HUB.sq],
@@ -33,7 +33,7 @@ const INFO: Record<string, ResInfo> = {
     where: ['Поле со снопами на Острове Нубов.', 'The wheat field on Noob Island.'],
     route: [HUB.isle, S('🌾', 'Найди светящееся поле со снопами', 'Find the glowing wheat field'), HUB.hands, HUB.sq],
     more: [['Пешком несёшь 6, верхом 18.', 'On foot you carry 6, on horseback 18.'], ['Работники с квадрата носят сами.', 'Workers on your square haul it for you.']] },
-  'w:wood': { ic: '🪵', ru: 'Дерево (брёвна)', en: 'Wood (logs)',
+  'w:wood': { ic: '🪵', ru: 'Брёвна', en: 'Logs',
     use: ['Сырьё Лабии: Дом 1, лесопилка.', 'Labia raw material: House 1, sawmill.'],
     where: ['Королевский лес в центре Лабии.', 'The Royal Forest in the centre of Labia.'],
     route: [S('🌲', 'Материк Лабия', 'Labia mainland'), S('👑', 'Королевский лес — в центре материка (метка на карте)', 'Royal Forest — centre of the mainland (marked on the map)'), HUB.ring, HUB.hall],
@@ -74,7 +74,7 @@ Object.assign(INFO, {
   'nl:logs': nl('🌲', 'Брёвна', 'Logs', ['Лабия: носильщики «Носят брёвна», или неси дерево сам в инвентаре.', 'Labia: Porters “Haul logs”, or carry wood yourself in your inventory.'], [S('🌲', 'Участок в Лабии', 'A plot in Labia'), NL_HAUL, S('🎒', 'Или неси дерево из Королевского леса', 'Or carry wood from the Royal Forest')]),
   'nl:grain': nl('🌾', 'Зерно', 'Grain', ['Солярия: носильщики «Носят зерно», или неси снопы сам в инвентаре.', 'Solaria: “Haul Grain” Porters, or carry sheaves yourself in your inventory.'], [S('🌾', 'Участок в Солярии', 'A plot in Solaria'), NL_HAUL, S('🎒', 'Или неси снопы с Королевских полей', 'Or carry sheaves from the Royal Fields')]),
   'nl:ore': nl('⛏️', 'Руда', 'Ore', ['Понтолас: носильщики «Носят руду», или неси руду сам в инвентаре.', 'Pontolas: Porters “Haul ore”, or carry ore yourself in your inventory.'], [S('⛏️', 'Участок в Понтоласе', 'A plot in Pontolas'), NL_HAUL, S('🎒', 'Или неси руду из Королевских копей', 'Or carry ore from the Royal Mines')]),
-  'nl:wood': nl('🪵', 'Дерево', 'Lumber', ['Лесопилка перерабатывает брёвна.', 'The sawmill turns logs into lumber.'], [S('🌲', 'Брёвна на складе', 'Logs in stock'), S('🪚', 'Лесопилка (вкладка «Постройки»)', 'Sawmill (“Buildings” tab)'), S('🪵', 'Дерево на складе', 'Lumber in stock')]),
+  'nl:wood': nl('🪵', 'Брёвна', 'Logs', ['Лесопилка перерабатывает брёвна.', 'The sawmill turns logs into lumber.'], [S('🌲', 'Брёвна на складе', 'Logs in stock'), S('🪚', 'Лесопилка (вкладка «Постройки»)', 'Sawmill (“Buildings” tab)'), S('🪵', 'Дерево на складе', 'Lumber in stock')]),
   'nl:food': nl('🍖', 'Еда', 'Food', ['Мельница из зерна, охота, рыбалка у верфи.', 'Mill from grain, hunting, fishing by a shipyard.'], [S('🌾', 'Зерно на складе', 'Grain in stock'), S('🏭', 'Мельница (вкладка «Постройки»)', 'Mill (“Buildings” tab)'), S('🍖', 'Еда на складе', 'Food in stock')], [['Или жители на «Охоте» и «Рыбалке».', 'Or Residents on “Hunting” and “Fishing”.'], NL_MARKET]),
   'nl:iron': nl('⛓️', 'Железо', 'Iron', ['Шахта переплавляет руду.', 'The mine smelts ore into iron.'], [S('⛏️', 'Руда на складе', 'Ore in stock'), S('🏭', 'Шахта (вкладка «Постройки»)', 'Mine (“Buildings” tab)'), S('⛓️', 'Железо на складе', 'Iron in stock')]),
   'nl:stone': nl('🪨', 'Камень', 'Stone', ['Жители на работе «Камень»; с рудой на участке вдвое больше.', 'Residents on the “Stone” job; double with ore on the plot.'], [NL_HAUL, S('🪨', 'Камень на складе', 'Stone in stock')]),
