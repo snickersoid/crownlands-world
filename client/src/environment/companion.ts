@@ -7,6 +7,7 @@ import * as pc from 'playcanvas';
 import { t } from '../i18n';   // RUMOR 15.11
 import type { GLang, GirlCtx, GirlKind } from './girl-talk';
 import { bedSpot, lieOnSide } from './bed-sleep';
+import { newLearn, setLearn, learnRig, learnPose, type LearnState, type Chan, type MoveIn } from './host-learn';   // УЧЁБА 23.12
 import { newAct, setAct, actPose, holdWeapon, type Held } from './host-acts';   // КОМАНДЫ 15.12
 
 // 14.10: диалоги Ингрид (girl-talk.ts, 12 языков, ~134 КБ) — отдельный чанк: грузится вместе с её моделью,
@@ -58,7 +59,7 @@ export interface GirlHost {
   sayHtml(t: string): string;
 }
 
-interface Bone { e: pc.Entity; bind: pc.Quat; p: pc.Quat; pi: pc.Quat; x: number; y: number; z: number }
+interface Bone { e: pc.Entity; bind: pc.Quat; p: pc.Quat; pi: pc.Quat; x: number; y: number; z: number; q?: pc.Quat | null }
 interface Chain { bones: pc.Entity[]; pts: pc.Vec3[]; prev: pc.Vec3[]; len: number[]; rest: pc.Vec3[]; stiff: number; kind: 'hair' | 'skirt' }
 
 const _q = new pc.Quat(), _qx = new pc.Quat(), _qy = new pc.Quat(), _qz = new pc.Quat();
@@ -96,6 +97,8 @@ export class Companion {
   private lying = false;
   private nightT = 0;   // Олег 17.10: сколько идёт к дому спать
   private destroyed = false;
+  private pre: LearnState | null = null;   // УЧЁБА: оси рук, снятые с позы модели
+  private lrn: LearnState | null = null;   // УЧЁБА 23.12 (только ведущие эфира)
   private act = newAct(); private held: Held = { e: null, loading: false }; private hipH = 0.95;   // КОМАНДЫ 15.12 (только ведущая эфира)
 
   constructor(private host: GirlHost) {
@@ -151,7 +154,7 @@ export class Companion {
       this.host.app.root.addChild(root);
       root.enabled = false;
       this.root = root; this.model = m;
-      this.rig(m);
+      this.rig(m); this.pre = newLearn(); learnRig(this.pre, m, this.armDown);
     });
   }
 
@@ -214,6 +217,7 @@ export class Companion {
       _qx.setFromAxisAngle(pc.Vec3.RIGHT, b.x);
       if (b.z) { _qz.setFromAxisAngle(pc.Vec3.BACK, b.z); _qx.mul2(_qx, _qz); }
       if (b.y) { _qy.setFromAxisAngle(pc.Vec3.UP, b.y); _qx.mul2(_qy, _qx); }
+      if (b.q) _qx.mul(b.q);   // УЧЁБА: разворот вдоль руки, сгиб локтя
       _q.mul2(b.pi, _qx).mul(b.p).mul(b.bind);
       b.e.setLocalRotation(_q);
       b.x = 0; b.y = 0; b.z = 0;
@@ -264,6 +268,7 @@ export class Companion {
     this.rot('LeftShoulder', 0, 0, -2 * s * cs); this.rot('RightShoulder', 0, 0, 2 * s * cs);
     void cs;
     if (this.act.seat || this.act.a || this.act.wpn) actPose(this.act, (n, x, y, z) => this.rot(n, x, y, z), this.armDown, 'bow');   // КОМАНДЫ 15.12
+    if (this.lrn && this.model) { if (!this.lrn.axis && this.pre) { this.lrn.axis = this.pre.axis; this.lrn.bend = this.pre.bend; } learnPose(this.lrn, this.bones, dt, s, this.act.seat || !!this.act.a || this.act.wpn); }
   }
 
   /** Волосы и юбка: пружинные цепочки (Верле): тянутся к своему положению в позе, качаются от шага, не проходят сквозь тело. */
@@ -472,12 +477,15 @@ export class Companion {
     holdWeapon(this.held, this.act.wpn, 'bow', this.model, (u) => H.loadGlb(u), H.app);
     const pos = this.dir.clone().mulScalar(H.R + H.ground(this.dir));
     if (seat) pos.add(this.dir.clone().mulScalar(seat.lift - this.hipH + 0.08)).add(fwd.clone().mulScalar(-seat.back));   // в седле
+    if (this.lrn && !seat && this.lrn.dy) pos.add(this.dir.clone().mulScalar(this.lrn.dy));
     this.root.setPosition(pos);
     H.orient(this.root, this.dir, 0, this.fwd);
     if (fresh) this.resetCloth();
     this.pose(dt); this.applyBones(); this.cloth(dt);
     H.tag(key, this.root.getPosition().clone().add(this.dir.clone().mulScalar(2.15)), (say ? `<div style="position:relative;z-index:3;white-space:normal;width:max-content;max-width:250px;margin:0 auto 3px;padding:5px 10px;border-radius:11px;background:rgba(20,13,6,.94);border:1px solid #c9a24a;text-align:center;font:700 13px/1.25 system-ui,sans-serif;color:#ffeec8">${say.replace(/[<>&]/g, '')}</div>` : '') + `<div style="text-align:center;font:800 12px Philosopher,system-ui,sans-serif;color:#ffe2a0;text-shadow:0 1px 3px #000">${name}</div>`);
   }
+  /** УЧЁБА 23.12: чему научили люди — привычки тела и выученное движение. */
+  puppetLearn(b: Chan | undefined, mv: MoveIn | undefined): void { if (!this.lrn) { if (!b && !mv) return; this.lrn = newLearn(); } setLearn(this.lrn, b, mv); }
   puppetHide(): void { if (this.root) this.root.enabled = false; }
 
   destroy(): void {

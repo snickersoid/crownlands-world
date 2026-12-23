@@ -3,12 +3,14 @@
 import * as pc from 'playcanvas';
 import { Companion, type GirlHost } from './companion';
 import { Eric } from './eric';
+import type { Chan, MoveIn } from './host-learn';
 import { gameSfxOn, gameVolAll } from '../audio/sfx';
 import { HorseRig, DONKEY_BONES, STALLION_BONES } from '../entities/horse-rig';
 
 export const HOST_I = '9999000011', HOST_E = '9999000012';
 // КОМАНДЫ 15.12: a — жест (wave | bow | dance), m — верхом (h — конь, d — ослик), w — оружие в руках
-interface HostIn { id: string; n: string; d: number[]; f: number[]; v: number; a?: string; m?: string; w?: number }
+// УЧЁБА 23.12: b — привычки тела, mv — выученное движение, которое показывает сейчас
+interface HostIn { id: string; n: string; d: number[]; f: number[]; v: number; a?: string; m?: string; w?: number; b?: Chan; mv?: MoveIn }
 interface SayIn { id: string; w: 'ingrid' | 'erik'; tx: string; f: string; at: number; d: number }
 export interface HostsIn { t: number; p: number[]; l?: HostIn[]; s?: SayIn[] }
 interface Mount { kind: string; root: pc.Entity | null; rig: HorseRig | null; loading: boolean }
@@ -46,7 +48,7 @@ export class StreamHosts {
       let p = this.pups.get(o.id);
       if (!p) { p = { id: o.id, name: o.n, d: d.clone(), td: d, f: new pc.Vec3(0, 0, 1), v: 0, say: '', until: 0, body: o.id === HOST_I ? new Companion(this.host) : new Eric(this.host), a: '', m: '', w: false, horse: null }; this.pups.set(o.id, p); }
       p.name = o.n; p.td = d; p.f.set(o.f[0]!, o.f[1]!, o.f[2]!); p.v = o.v;
-      p.a = typeof o.a === 'string' ? o.a : ''; p.m = o.m === 'h' || o.m === 'd' ? o.m : ''; p.w = !!o.w;
+      p.a = typeof o.a === 'string' ? o.a : ''; p.m = o.m === 'h' || o.m === 'd' ? o.m : ''; p.w = !!o.w; p.body.puppetLearn(o.b, o.mv);
       if (p.d.distance(d) * this.host.R > 25) p.d.copy(d);
     }
     for (const s of h.s || []) if (!this.done.has(s.id) && !this.queue.some((q) => q.id === s.id)) this.queue.push(s);

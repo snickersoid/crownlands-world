@@ -1,3 +1,4 @@
+import '/root/projects/_shared/gemini_flow_shim.mjs'; // 23.12.2026: Flow вместо Gemini, USE_GEMINI=1 вернёт
 // Олег 20.10: фон доски котировок рынка (чёрная меловая доска в раме «Ампир»)
 import fs from "fs";
 const KEY = fs.readFileSync(new URL("../../gemini.key", import.meta.url), "utf8").trim();

@@ -6,6 +6,7 @@
 import fs from 'fs';
 import crypto from 'crypto';
 import { _test as chatTest } from './wchat.mjs';
+import { learnInit, teach, mindOf, bodyOf, way, moveOf, moveLen, anyMove } from './hosts-learn.mjs';   // УЧЁБА 23.12
 
 export const HOST_IDS = ['9999000011', '9999000012'];
 const WHO = { ingrid: '9999000011', erik: '9999000012' };
@@ -27,6 +28,7 @@ let hbAt = 0, day = { d: '', n: 0 }, lastWho = 'erik';
 // КОМАНДЫ 15.12 (Олег: «все предложенные»): жесты, верхом, оружие, сходить к месту
 const gest = { ingrid: { k: '', until: 0 }, erik: { k: '', until: 0 } };   // wave | bow | dance — пока идёт, стоят на месте
 let watchC = null; const viewers = new Map();                             // ЭФИР-ВИДИК 15.12: кэш ответа зрителям и кто смотрит (метка вкладки → когда был)
+let ownMoveAt = 0;                                                       // УЧЁБА: когда в последний раз повторяли выученное сами
 let mountUntil = 0, fightUntil = 0;                                      // верхом (Ингрид — конь, Эрик — ослик); оружие в руках
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -66,6 +68,7 @@ export function initHosts(a) {
   const mk = (who, m, s) => ({ who, d: move(center, f, m, s), f, v: 0 });
   I = mk('ingrid', 0, -0.9); E = mk('erik', 0, 0.9);
   nextBanter = Date.now() + 8000;
+  learnInit(DIR);
   if (a.noTimers) return;
   setInterval(() => { try { tick(); } catch (e) { console.error('[hosts]', e && e.stack); } }, TICK);
   setInterval(clean, 600_000);
@@ -132,29 +135,33 @@ function tick() {
       if (!speaking(now)) { banter('hello', now - 1000); nextBanter = now + 25_000; }
     } else {
       if (now > plan.until) {
-        const k = plan.k === 'stand' ? (Math.random() < 0.2 ? 'race' : 'walk') : 'stand';
+        const k = plan.k === 'stand' ? (Math.random() < 0.2 + way('run') / 125 ? 'race' : 'walk') : 'stand';
         plan = { k, to: null, until: now + (k === 'stand' ? 14_000 + crypto.randomInt(12_000) : k === 'race' ? 22_000 : 45_000) };
         if (k !== 'stand') {   // идут к людям, если кто-то есть у рынка, иначе гуляют
           const c = ps.filter((p) => arc(p.d, center) < 110 && !greeted.has(p.id)).sort((a, b) => arc(a.d, I.d) - arc(b.d, I.d))[0];
-          plan.to = c && Math.random() < 0.7 ? move(c.d, tan(c.d, I.d), 5) : anyPoint(ROAM);
+          plan.to = c && Math.random() < 0.7 ? move(c.d, tan(c.d, I.d), 5) : anyPoint(ROAM * (1 + way('roam') / 100));
+        } else if (now > ownMoveAt && now > nextBanter - 6000) {   // УЧЁБА: стоят — иногда сами повторяют выученное
+          const w = Math.random() < 0.5 ? 'ingrid' : 'erik', n = anyMove(w); ownMoveAt = now + 70_000 + crypto.randomInt(60_000); if (n) showMove(w, n, now);
         }
       }
       if (plan.to) {
-        v = plan.k === 'race' ? 4.4 : 1.35; goalI = plan.to; goalE = move(plan.to, tan(plan.to, E.d), 1.2, 1.9);
+        v = plan.k === 'race' ? 4.4 : 1.35; goalI = plan.to; goalE = move(plan.to, tan(plan.to, E.d), 1.2 + way('gap'), 1.9);
         if (arc(I.d, plan.to) < 1.5) plan.until = Math.min(plan.until, now);
       }
     }
   }
+  v *= 1 + way('speed') / 100;                                 // УЧЁБА
   if (now < mountUntil) v *= 1.7;                              // верхом — быстрее
   if (now < fightUntil && !fp) { goalI = goalE = null; look = null; }   // с оружием — стоят друг против друга (спарринг; скелет рядом — бьют его, это рисует телефон)
   if (now < gest.ingrid.until) goalI = null;                   // жест — на месте
   if (now < gest.erik.until) goalE = null;
   step(I, goalI, v, look || E.d, dt); step(E, goalE, v * 1.03, look || I.d, dt);
   const gap = arc(I.d, E.d);   // не стоят друг в друге
-  if (gap < 1.3) { const f = gap > 0.05 ? tan(E.d, I.d) : cross(I.f, I.d); E.d = move(E.d, norm(f), -(1.3 - gap)); }
+  const gapMin = 1.3 + way('gap');
+  if (gap < gapMin) { const f = gap > 0.05 ? tan(E.d, I.d) : cross(I.f, I.d); E.d = move(E.d, norm(f), -Math.min(gapMin - gap, gap < 1.3 ? 9 : 0.4)); }
   if (now > nextBanter && !speaking(now) && !tp && !queue.length && !flight.size) {
     banter(fp ? 'walk' : plan.k === 'race' ? 'race' : plan.k === 'stand' ? 'talk' : 'walk', now);
-    nextBanter = now + 22_000 + crypto.randomInt(14_000);
+    nextBanter = now + (22_000 + crypto.randomInt(14_000)) / (1 + way('talk') / 100);
   }
   for (const [q, m] of flight) if (now - m.taken > 60_000) flight.delete(q);
   queue = queue.filter((m) => now - m.ts < 90_000);
@@ -177,7 +184,7 @@ export function hostsPose(id, d) {
   if (!near) return { t: now, p: rnd5(I.d) };
   return { t: now, p: rnd5(I.d),
     l: [I, E].map((a) => ({ id: WHO[a.who], n: NAMES[WHO[a.who]], d: rnd5(a.d), f: rnd5(a.f), v: +a.v.toFixed(2),
-      ...(now < gest[a.who].until ? { a: gest[a.who].k } : {}), ...(now < mountUntil ? { m: a.who === 'ingrid' ? 'h' : 'd' } : {}), ...(now < fightUntil ? { w: 1 } : {}) })),
+      ...(now < gest[a.who].until ? (gest[a.who].mv ? { mv: gest[a.who].mv } : { a: gest[a.who].k }) : {}), ...(Object.keys(bodyOf(a.who)).length ? { b: bodyOf(a.who) } : {}), ...(now < mountUntil ? { m: a.who === 'ingrid' ? 'h' : 'd' } : {}), ...(now < fightUntil ? { w: 1 } : {}) })),
     s: says.filter((s) => s.at < now + 9000).map((s) => ({ id: s.id, w: s.who, tx: s.tx, f: s.f, at: s.at, d: s.d })) };
 }
 /** Зрителю эфира — лорды вокруг ведущих: точка ведущих вместо его места. */
@@ -242,6 +249,12 @@ function doAct(act, who, now) {
     plan = { k: 'goto', to: move(o.d, tan(o.d, I.d), o.r + 4), until: now + 60_000 };
   }
 }
+/** УЧЁБА 23.12: показать выученное движение. */
+function showMove(who, name, now) {
+  const mv = moveOf(who, name); if (!mv || now < mountUntil || now < fightUntil) return false;
+  gest[who] = { k: name, until: now + moveLen(mv) * 1000 + 600, mv: { id: name.replace(/\s/g, '_') + '-' + (now % 1e7).toString(36), k: mv.k } }; return true;
+}
+const doing = (who) => { const now = Date.now(), a = who === 'ingrid' ? I : E; return now < fightUntil ? 'с оружием в руках' : now < mountUntil ? 'верхом' : a.v > 3 ? 'бежишь' : a.v > 0 ? 'идёшь' : 'стоишь'; };
 function ask(m) {
   const now = Date.now(), d = new Date().toISOString().slice(0, 10);
   if (day.d !== d) day = { d, n: 0 };
@@ -296,7 +309,7 @@ export function hostsHttp(req, res) {
   const now = Date.now();
   if (u.pathname === '/kingdoms/hosts/pull') {
     hbAt = now; const out = queue.splice(0, 2); for (const q of out) { q.taken = now; flight.set(q.qid, q); }
-    json(res, 200, { ok: true, mode: mode(), items: out.map((q) => ({ qid: q.qid, ts: q.ts, who: q.who, name: q.name, text: q.text, act: q.act, src: q.src })) });
+    json(res, 200, { ok: true, mode: mode(), items: out.map((q) => ({ qid: q.qid, ts: q.ts, who: q.who, name: q.name, text: q.text, act: q.act, src: q.src, doing: doing(q.who), mind: mindOf(q.who), talk: feed.filter((f) => f.at < now).slice(-6).map((f) => ({ who: f.who, text: f.text, ...(f.q ? { name: f.name, q: f.q } : {}) })) })) });
     return true;
   }
   if (u.pathname === '/kingdoms/hosts/reply' && req.method === 'POST') {
@@ -308,9 +321,13 @@ export function hostsHttp(req, res) {
       const f = mp3.length > 800 ? 'r' + q.qid + '.mp3' : '', t = Date.now(); if (f) fs.writeFileSync(DIR + '/a/' + f, mp3);   // голос не успел — ответ надписью
       says = says.filter((s) => s.at <= t);   // вопрос важнее заготовленного разговора
       put({ id: q.qid, who: q.who, tx, f, d: dur, at: t + 900, nm: q.name, q: q.text });
+      // УЧЁБА: ИИ решил, чему научился, — меняемся ровно к началу ответа; просьбу словами понял ИИ, а не список CMD
+      const L = d.learn && typeof d.learn === 'object' ? teach(q.who, q.name, d.learn, q.src) : { did: [], move: '' };
+      if (L.move) showMove(q.who, L.move, t);
+      if (!q.act && typeof d.do === 'string' && VIDIK_ACTS.has(d.do)) doAct(d.do, q.who, t);
       nextBanter = Math.max(nextBanter, t + 20_000); if (talk && talk.id === q.from) talk.until = Math.max(talk.until, t + dur * 1000 + 20_000);
       if (q.src === 'game') api.kgChat(WHO[q.who], NAMES[WHO[q.who]], q.from, tx.slice(0, 200));
-      json(res, 200, { ok: true });
+      json(res, 200, { ok: true, did: L.did });
     }).catch(bad(res));
     return true;
   }
@@ -330,6 +347,11 @@ export function hostsHttp(req, res) {
       doing: follow ? 'follow' : talk ? 'talk' : plan.k, says: says.map((s) => ({ id: s.id, who: s.who, text: s.tx, f: s.f, at: s.at, d: s.d, name: s.nm, q: s.q })), feed, day: day.n });
     return true;
   }
+  if (u.pathname === '/kingdoms/hosts/learn' && req.method === 'POST') {   // УЧЁБА: выводы после эфира (воркер)
+    body(req, 4000).then((d) => { const w = d.who === 'ingrid' ? 'ingrid' : 'erik'; json(res, 200, { ok: true, did: teach(w, 'разговоры эфира', { lesson: d.lesson, forget: d.forget }, 'reflect').did }); }).catch(bad(res));
+    return true;
+  }
+  if (u.pathname === '/kingdoms/hosts/mind') { json(res, 200, { ok: true, ingrid: mindOf('ingrid'), erik: mindOf('erik') }); return true; }
   json(res, 404, { ok: false }); return true;
 }
 export const _test = { tick, arc, norm, move, tan, state: () => ({ I, E, plan, follow, talk, says, queue, flight, center }) };
