@@ -1,3 +1,4 @@
+import '/root/projects/_shared/gemini_flow_shim.mjs'; // 23.12.2026: Flow вместо Gemini, USE_GEMINI=1 вернёт
 import fs from 'fs';
 const KEY = fs.readFileSync('/root/projects/crownlands-world/gemini.key', 'utf8').trim();
 const MODEL = process.env.MODEL || 'gemini-3.1-flash-image';
