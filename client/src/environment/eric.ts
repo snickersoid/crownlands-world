@@ -10,6 +10,7 @@ import { compName, type GirlHost } from './companion';
 import type { GirlCtx } from './girl-talk';
 import type { EricKind } from './eric-talk';
 import { bedSpot, lieOnSide } from './bed-sleep';
+import { GAITS, GAIT_N, type Gait } from './eric-gait';   // НОВЫЙ ЭРИК 23.12: записанные ходьба и бег
 import { newLearn, setLearn, learnRig, learnPose, type LearnState, type Chan, type MoveIn } from './host-learn';   // УЧЁБА 23.12
 import { newAct, setAct, actPose, holdWeapon, type Held } from './host-acts';   // КОМАНДЫ 15.12
 
@@ -21,7 +22,7 @@ function loadTalk(): Promise<Talk | null> {
   return talkP;
 }
 
-export const ERIC_URL = 'assets/models/eric.glb?v=2';   // v2 (Олег 14.10): лицо подправлено — без шрама, ровные глаза, борода аккуратнее
+export const ERIC_URL = 'assets/models/eric.glb?v=4';   // v4 (Олег 23.12): новый Эрик целиком — по картинке с Ингрид в Кроунвиле (Flow → Meshy), лицо из роликов
 export const ERIC_ID = 'eric';
 const ERIC_KEY = 'surv:kw-eric-v1';
 const SCALE = 1.08;              // чуть выше Ингрид (~1,84 м)
@@ -34,7 +35,7 @@ const BUBBLE_MS = 5200;
 const MOVE_S = 2.6;              // длительность своего движения
 const CAPE = ['Bone_030', 'Bone_029', 'Bone_028', 'Bone_027', 'Bone_026'];
 
-interface Bone { e: pc.Entity; bind: pc.Quat; p: pc.Quat; pi: pc.Quat; x: number; y: number; z: number; q?: pc.Quat | null }
+interface Bone { e: pc.Entity; bind: pc.Quat; p: pc.Quat; pi: pc.Quat; x: number; y: number; z: number; q?: pc.Quat | null; g?: pc.Quat | null }
 interface Chain { bones: pc.Entity[]; pts: pc.Vec3[]; prev: pc.Vec3[]; len: number[]; rest: pc.Vec3[] }
 
 const _q = new pc.Quat(), _qx = new pc.Quat(), _qy = new pc.Quat(), _qz = new pc.Quat();
@@ -48,7 +49,21 @@ function fromTo(a: pc.Vec3, b: pc.Vec3, out: pc.Quat): pc.Quat {
   return out.setFromAxisAngle(ax.normalize(), Math.acos(d) * pc.math.RAD_TO_DEG);
 }
 
+// Советы людей (УЧЁБА 23.12) подобраны под прежнее тело: там «ладони 85, руки −12» значило «обычные руки». У нового тела обычные — ноль.
+const LEARN0: Record<string, number> = { palms: 85, arms_out: -12 };
+const ACT_DOWN = { l: -76, r: 76 };
+const _ga = new pc.Quat(), _gb = new pc.Quat(), _gc = new pc.Quat();
+/** Поворот кости в записанном движении на доле круга u (0…1). */
+function gaitAt(g: Gait, n: string, u: number, out: pc.Quat): boolean {
+  const a = g.b[n]; if (!a) return false;
+  const f = u * GAIT_N, i = Math.floor(f) % GAIT_N, j = (i + 1) % GAIT_N;
+  _ga.set(a[i * 4]!, a[i * 4 + 1]!, a[i * 4 + 2]!, a[i * 4 + 3]!); _gb.set(a[j * 4]!, a[j * 4 + 1]!, a[j * 4 + 2]!, a[j * 4 + 3]!);
+  out.slerp(_ga, _gb, f - Math.floor(f)); return true;
+}
+const dyAt = (g: Gait, u: number): number => { const f = u * GAIT_N, i = Math.floor(f) % GAIT_N; return g.hip + g.dy[i]! + (g.dy[(i + 1) % GAIT_N]! - g.dy[i]!) * (f - Math.floor(f)); };
+
 export class Eric {
+  private bob = 0; private hip0 = 1;   // качание таза на ходу; высота таза в позе модели
   private root: pc.Entity | null = null;
   private model: pc.Entity | null = null;
   private loading = false;
@@ -132,13 +147,13 @@ export class Eric {
     const inv = m.getRotation().clone().invert();
     const find = (n: string): pc.Entity | null => m.findByName(n) as pc.Entity | null;
     for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'RightShoulder', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftHand', 'RightHand',
-      'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot']) {
+      'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase']) {
       const e = find(n);
       if (!e || !e.parent) continue;
       const p = new pc.Quat().mul2(inv, (e.parent as pc.Entity).getRotation());
       this.bones.set(n, { e, bind: e.getLocalRotation().clone(), p, pi: p.clone().invert(), x: 0, y: 0, z: 0 });
     }
-    { const hp = find('Hips'); if (hp) this.hipH = Math.max(0.5, Math.min(1.5, hp.getPosition().y - m.getPosition().y)); }   // КОМАНДЫ 15.12: высота таза — для посадки в седло
+    { const hp = find('Hips'); if (hp) { this.hipH = Math.max(0.5, Math.min(1.5, hp.getPosition().y - m.getPosition().y)); this.hip0 = this.hipH / SCALE; } }   // КОМАНДЫ 15.12: высота таза — для посадки в седло
     // модель в T-позе: руки опустить почти вдоль тела (чуть шире — плечи), ступни на ширине плеч
     const mi = m.getWorldTransform().clone().invert();
     const loc = (e: pc.Entity): pc.Vec3 => mi.transformPoint(e.getPosition(), V());
@@ -147,8 +162,8 @@ export class Eric {
       const sg = s === 'l' ? 1 : -1, L = s === 'l' ? 'Left' : 'Right';
       const a = find(L + 'Arm'), f = find(L + 'ForeArm');
       const hd = find(L + 'Hand');
-      if (a && f) this.armDown[s] = sg * 14 - phi(a, f);
-      if (a && f && hd) this.elbow[s] = sg * 4 - (phi(f, hd) - phi(a, f));
+      if (a && f) this.armDown[s] = sg * 8 - phi(a, f);
+      if (a && f && hd) this.elbow[s] = sg * 3 - (phi(f, hd) - phi(a, f));
       const u = find(L + 'UpLeg'), ft = find(L + 'Foot');
       if (u && ft) { const len = Math.max(0.3, loc(u).distance(loc(ft))); this.legIn[s] = Math.atan2(sg * 0.13 - loc(u).x, len) * pc.math.RAD_TO_DEG - phi(u, ft); }
     }
@@ -168,6 +183,7 @@ export class Eric {
       _qx.setFromAxisAngle(pc.Vec3.RIGHT, b.x);
       if (b.z) { _qz.setFromAxisAngle(pc.Vec3.BACK, b.z); _qx.mul2(_qx, _qz); }
       if (b.y) { _qy.setFromAxisAngle(pc.Vec3.UP, b.y); _qx.mul2(_qy, _qx); }
+      if (b.g) _qx.mul(b.g);   // записанный шаг
       if (b.q) _qx.mul(b.q);   // УЧЁБА: разворот вдоль руки, сгиб локтя
       _q.mul2(b.pi, _qx).mul(b.p).mul(b.bind);
       b.e.setLocalRotation(_q);
@@ -177,9 +193,9 @@ export class Eric {
 
   /** Походка вразвалку: плечи ходят, руки широко; стоя — грудь колесом. Своё движение — поверх. */
   private pose(dt: number): void {
-    const s = Math.min(1, this.speed / WALK);
-    this.ph += dt * (0.4 + this.speed * 2.0);
-    const p = this.ph, sn = Math.sin(p), tt = this.t;
+    const s = this.act.seat || this.lying ? 0 : Math.min(1, this.speed / 0.9), tt = this.t, idle = 1 - s;
+    for (const b of this.bones.values()) b.g = null;
+    this.bob = 0;
     if (this.lying) {
       this.rot('Head', 8, 0, 0);   // Олег 02.11: на боку — колени чуть согнуты, руки перед собой
       this.rot('LeftArm', -15, 0, this.armDown.l - 10); this.rot('RightArm', -30, 0, this.armDown.r);   // верхняя рука прижата к боку
@@ -187,23 +203,32 @@ export class Eric {
       this.rot('LeftUpLeg', -30, 0, this.legIn.l); this.rot('RightUpLeg', -22, 0, this.legIn.r); this.rot('LeftLeg', 45); this.rot('RightLeg', 35);
       return;
     }
-    for (const [side, ph] of [['Left', 0], ['Right', Math.PI]] as const) {
-      const ss = Math.sin(p + ph), thigh = -24 * s * ss;
-      const knee = 5 + s * (6 + 50 * Math.pow(Math.max(0, Math.cos(p + ph + 0.4)), 1.5) + 10 * Math.pow(Math.max(0, Math.cos(p + ph - 2.1)), 2));
-      this.rot(side + 'UpLeg', thigh - 3 * s, 0, side === 'Left' ? this.legIn.l : this.legIn.r);
-      this.rot(side + 'Leg', knee);
-      this.rot(side + 'Foot', -(thigh + knee) * 0.55 + 5 * s * Math.max(0, ss));
+    // стоит: грудь колесом, дышит, осматривается, вес переносит с ноги на ногу
+    const sw = Math.sin(tt * 0.45) * idle;
+    for (const side of ['Left', 'Right'] as const) {
+      const sg = side === 'Left' ? 1 : -1, kn = 3 + 5 * Math.max(0, -sg * sw);
+      this.rot(side + 'UpLeg', -kn * 0.5 * idle, sg * 6 * idle, (side === 'Left' ? this.legIn.l : this.legIn.r) * idle - 1.5 * sw);
+      this.rot(side + 'Leg', kn * idle); this.rot(side + 'Foot', -kn * 0.5 * idle, 0, 0);
     }
-    const idle = 1 - s;
-    this.rot('Hips', 2 * s, 6 * s * sn, 3 * s * sn);
-    this.rot('Spine', -1 * idle, -8 * s * sn, -2 * s * sn);   // плечи ходят навстречу тазу
-    this.rot('Spine1', -1.5 * idle - 0.9 * Math.sin(tt * 1.4), -4 * s * sn, 0);   // грудь колесом, дышит
-    this.rot('Spine2', -1 * idle, -2 * s * sn, 0);
-    this.rot('Head', -3 * idle + 3 * idle * Math.sin(tt * 0.27), 10 * idle * Math.sin(tt * 0.19) + 3 * s * sn, 0);   // подбородок вверх, осматривается
-    this.rot('LeftArm', 16 * s * sn, 0, this.armDown.l);
-    this.rot('RightArm', -16 * s * sn, 0, this.armDown.r);
-    this.rot('LeftForeArm', -(12 + 10 * s * Math.max(0, -sn)), 0, this.elbow.l);
-    this.rot('RightForeArm', -(12 + 10 * s * Math.max(0, sn)), 0, this.elbow.r);
+    this.rot('Hips', 0, 0, 1.5 * sw);
+    this.rot('Spine', -1 * idle, 0, -1 * sw);
+    this.rot('Spine1', (-1.5 - 0.9 * Math.sin(tt * 1.4)) * idle, 0, -0.5 * sw);
+    this.rot('Spine2', -1 * idle);
+    this.rot('Head', (-1 + 3 * Math.sin(tt * 0.27)) * idle, 10 * idle * Math.sin(tt * 0.19), 0);
+    this.rot('LeftArm', 2 * idle, 0, this.armDown.l * idle); this.rot('RightArm', 2 * idle, 0, this.armDown.r * idle);
+    this.rot('LeftForeArm', -(14 + 1.5 * Math.sin(tt * 1.4)) * idle, 0, this.elbow.l * idle); this.rot('RightForeArm', -(14 + 1.5 * Math.sin(tt * 1.4 + 0.5)) * idle, 0, this.elbow.r * idle);
+    // идёт или бежит: шаг в такт скорости, чтобы ступни не скользили
+    if (s > 0.01) {
+      const W = GAITS.walk!, R = GAITS.run!, k0 = Math.max(0, Math.min(1, (this.speed / SCALE - 1.7) / 1.5)), k = k0 * k0 * (3 - 2 * k0);
+      const f = (g: Gait): number => Math.max(0.35, Math.min(1.45, this.speed / SCALE / g.v)) / g.T;
+      this.ph = (this.ph + dt * (f(W) * (1 - k) + f(R) * k)) % 1;
+      for (const [n, b] of this.bones) {
+        const g = new pc.Quat(); if (!gaitAt(W, n, this.ph, g)) continue;
+        if (k > 0 && gaitAt(R, n, this.ph, _gc)) g.slerp(g, _gc, k);
+        b.g = s < 1 ? new pc.Quat().slerp(pc.Quat.IDENTITY, g, s) : g;
+      }
+      this.bob = s * SCALE * (dyAt(W, this.ph) * (1 - k) + dyAt(R, this.ph) * k - this.hip0);
+    }
     if (this.move) {
       const u = this.move.t / MOVE_S, k = Math.sin(Math.PI * Math.min(1, u)) ** 0.6;
       if (this.move.kind === 'cape') {
@@ -217,14 +242,14 @@ export class Eric {
       } else {
         // боевой клич: руки вширь и вверх (поза «Х»), голова назад
         const shake = Math.sin(this.move.t * 22) * 2 * k;
-        this.rot('LeftArm', 0, 0, -this.armDown.l * k + 28 * k + shake);
-        this.rot('RightArm', 0, 0, -this.armDown.r * k - 28 * k - shake);
+        this.rot('LeftArm', 0, 0, -ACT_DOWN.l * k + 28 * k + shake);
+        this.rot('RightArm', 0, 0, -ACT_DOWN.r * k - 28 * k - shake);
         this.rot('LeftForeArm', 12 * k, 0, -this.elbow.l * k); this.rot('RightForeArm', 12 * k, 0, -this.elbow.r * k);   // локти — как в позе модели
         this.rot('Spine1', -7 * k); this.rot('Spine2', -4 * k); this.rot('Head', -16 * k);   // у этой модели «назад» — минус
         this.rot('LeftUpLeg', 0, 0, 5 * k); this.rot('RightUpLeg', 0, 0, -5 * k);
       }
     }
-    if (this.act.seat || this.act.a || this.act.wpn) actPose(this.act, (n, x, y, z) => this.rot(n, x, y, z), this.armDown, 'sword');   // КОМАНДЫ 15.12
+    if (this.act.seat || this.act.a || this.act.wpn) actPose(this.act, (n, x, y, z) => this.rot(n, x, y, z), ACT_DOWN, 'sword');   // КОМАНДЫ 15.12
     if (this.lrn && this.model) { if (!this.lrn.axis && this.pre) { this.lrn.axis = this.pre.axis; this.lrn.bend = this.pre.bend; } learnPose(this.lrn, this.bones, dt, s, this.act.seat || !!this.act.a || this.act.wpn); }
   }
 
@@ -395,7 +420,7 @@ export class Eric {
     else {
       this.moveCd -= dt;
       if (this.moveCd <= 0 && this.speed < 0.3 && !H.hidden()) {
-        this.move = { kind: this.moveN++ % 3 === 2 ? 'cry' : 'cape', t: 0 };
+        this.move = { kind: this.moveN++ % 3 === 2 || !this.cape ? 'cry' : 'cape', t: 0 };
         this.moveCd = 16 + Math.random() * 16;
         if (near && Math.random() < 0.5) { this.line('flex'); this.lineCd = Math.max(this.lineCd, 8); }
       }
@@ -403,9 +428,9 @@ export class Eric {
     const vis = !H.hidden() && this.arc(this.dir, hd) < 160;
     if (this.root.enabled !== vis) { this.root.enabled = vis; if (vis) this.resetCloth(); }
     if (!vis) return;
-    this.root.setPosition(this.dir.clone().mulScalar(H.R + H.ground(this.dir)));
-    H.orient(this.root, this.dir, 0, this.fwd);
     this.pose(dt); this.applyBones();
+    this.root.setPosition(this.dir.clone().mulScalar(H.R + H.ground(this.dir) + this.bob));
+    H.orient(this.root, this.dir, 0, this.fwd);
     this.cloth(dt);
     this.bubbleTag();
   }
@@ -442,6 +467,7 @@ export class Eric {
       if (!far) for (const l of [this.cape.pts, this.cape.prev]) for (const q of l) q.add(st.clone().mulScalar(k));
       else fresh = true;
     }
+    if (!seat && this.bob) pos.add(this.dir.clone().mulScalar(this.bob));
     if (this.lrn && !seat && this.lrn.dy) pos.add(this.dir.clone().mulScalar(this.lrn.dy));
     this.root.setPosition(pos);
     H.orient(this.root, this.dir, 0, this.fwd);
@@ -450,7 +476,7 @@ export class Eric {
     H.tag(key, this.root.getPosition().clone().add(this.dir.clone().mulScalar(2.15)), (say ? `<div style="position:relative;z-index:3;white-space:normal;width:max-content;max-width:250px;margin:0 auto 3px;padding:5px 10px;border-radius:11px;background:rgba(20,13,6,.94);border:1px solid #c9a24a;text-align:center;font:700 13px/1.25 system-ui,sans-serif;color:#ffeec8">${say.replace(/[<>&]/g, '')}</div>` : '') + `<div style="text-align:center;font:800 12px Philosopher,system-ui,sans-serif;color:#ffe2a0;text-shadow:0 1px 3px #000">${name}</div>`);
   }
   /** УЧЁБА 23.12: чему научили люди — привычки тела и выученное движение. */
-  puppetLearn(b: Chan | undefined, mv: MoveIn | undefined): void { if (!this.lrn) { if (!b && !mv) return; this.lrn = newLearn(); } setLearn(this.lrn, b, mv); }
+  puppetLearn(b: Chan | undefined, mv: MoveIn | undefined): void { if (!this.lrn) { if (!b && !mv) return; this.lrn = newLearn(); } const c = b && typeof b === 'object' ? { ...b } : b; if (c) for (const n in LEARN0) if (Number.isFinite(c[n]!)) c[n] = c[n]! - LEARN0[n]!; setLearn(this.lrn, c, mv); }
   puppetHide(): void { if (this.root) this.root.enabled = false; }
 
   destroy(): void {

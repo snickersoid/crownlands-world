@@ -2,7 +2,7 @@
 // kingdom-world.ts: bearDens). Повадки охотника: бродит у логова, принюхивается, замечает лорда — подкрадывается,
 // потом бросается рывком, бьёт лапой, каждый третий удар — встаёт на дыбы и ревёт (удар сильнее). Охотится и на
 // оленей и волков, медведи дерутся между собой за участок (environment/brawl.ts: все против всех, слабый отступает).
-// Уровень у каждого свой, случайный (15–40), при новом появлении — новый; от уровня — размер, жизни, сила.
+// Уровень у каждого свой (15–40), с COOP-BEAR 24.12 — от места логова, у всех лордов один; от уровня — размер, жизни, сила.
 // Убил лорд — со зверя падают шкуры, 3 (иногда 5) (HIDE-ALL 28.11; surv:kw-bear, синхронизируется с профилем; сорт по уровню).
 // Модель: Meshy text-to-3d bear_a → упрощена и ригнута своим скелетом (/root/work/bear: gen.mjs, simp.mjs, rig.py).
 import * as pc from 'playcanvas';
@@ -11,8 +11,8 @@ import { Q_LEVEL } from './quality';
 import { t, currentLang } from '../i18n';
 import { mobName } from '../mob-name';   // MOB-NAME
 import { mobCrown } from '../mob-reward';
-import { RARE_K, RARE_SC, rareRoll, rareTagHtml, rareName, rareArmDmg, rareDodge, rareRage, RARE_RAGE_K } from '../mob-rare';   // MOB-RARE 10.12   // RARE-SKILL 10.12
-import type { MorakHost } from './moraks';
+import { RARE_K, RARE_SC, rareTier, rareTagHtml, rareName, rareArmDmg, rareDodge, rareRage, RARE_RAGE_K } from '../mob-rare';   // MOB-RARE 10.12   // RARE-SKILL 10.12   // COOP-BEAR 24.12: редкость от логова
+import type { MorakHost, NetMob } from './moraks';
 import { BeastRig } from '../entities/beast-rig';
 import { WolfHowl } from '../audio/wolf-howl';
 import { Brawl, Grudge, type Fighter } from './brawl';
@@ -38,6 +38,18 @@ const SHOW_R = [110, 140, 170, 200][Q_LEVEL] ?? 140, ACT_R = 320;   // Олег 
 const POOL = [3, 4, 5, 6][Q_LEVEL] ?? 4;
 const HEAR_R = 70;
 const KEY = 'surv:kw-bear';                   // { n: шкур всего, g: [обычных, густых, матёрых] }
+// COOP-BEAR 24.12 (Дрон, вариант А: «нельзя убивать зверей с друзьями, тимейт не видит, с кем я воюю»): медведь общий для всех лордов.
+// Ключ 'b'+номер логова от его места; уровень и редкость — от этого номера (у всех одинаковые, до 24.12 бросались у каждого свои);
+// урон и смерть — через общий счёт сервера (mobHit / applyMobs, как у волков), добыча — всем, кто бил, поровну (остаток и трофей — добившему);
+// в бою медведя ведёт игра того лорда, с кем он дерётся (netPut), у остальных он повторяет его движения (puppet).
+const OWN_MS = 8000;                          // как MOB_OWN_MS: после моего удара чужое ведение без боя мой ИИ не перебивает
+const NET_MODES = new Set<string>(['prowl', 'charge', 'chase', 'fight', 'flee', 'back', 'grab']);
+const NET_FIGHT = new Set<string>(['charge', 'chase', 'grab']);
+const denSeed = (d: pc.Vec3): number => {
+  let h = Math.imul(Math.round(d.x * 1e4), 73856093) ^ Math.imul(Math.round(d.y * 1e4), 19349663) ^ Math.imul(Math.round(d.z * 1e4), 83492791);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); return ((h ^ (h >>> 16)) >>> 0) % 1e9;
+};
+const seedU = (s: number): number => { let h = Math.imul((s >>> 0) ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 
 export interface BearDen { dir: pc.Vec3; mount: boolean; kg?: boolean; day?: boolean }   // DAY-BEAR 28.11: day — дневной медведь материков (сам не нападает, ночью его нет)
 export interface BearHost extends MorakHost {
@@ -56,7 +68,8 @@ interface Bear {
   swingT: number; hitDone: boolean; swings: number; rear: number; roar: number; spd: number; sndT: number; flinch: number;
   foe: Fighter | null; grudge: Grudge; me: Fighter; byHero: boolean; lootT: number;
   grabbed: boolean; held: boolean; mouth: number;
-  loot: { g: number; pn: number; lvl: number } | null;   // LOOT-BODY 28.11: добыча в теле
+  loot: { g: number; pn: number; lvl: number; rug: boolean } | null;   // LOOT-BODY 28.11: добыча в теле   // COOP-BEAR: rug — трофей (только добившему)
+  key: string; seed: number; hitT: number; mine: boolean; gv: boolean; pup: boolean;   // COOP-BEAR 24.12: общий ключ, мой удар, я добил, добыча выдана, ведёт другой
   day: boolean;   // DAY-BEAR 28.11
   rt: number;     // MOB-RARE 10.12 (Дрон): редкость (0 обычный … 3 легендарный), бросается заново при каждом появлении
   hid?: boolean;  // BEAR-QG 18.12: медведь сейчас спрятан (ночь у дневного, логово на участке/за забором) — стрелка квеста его не берёт
@@ -146,6 +159,7 @@ function peltAdd(lvl: number, n = 1): void {
 export class Bears {
   private h: BearHost;
   private list: Bear[] = [];
+  private byKey = new Map<string, Bear>();   // COOP-BEAR 24.12: общий ключ → медведь
   private near: Bear[] = [];
   private pool: Slot[] = [];
   private res: pc.ContainerResource | null = null;
@@ -190,10 +204,11 @@ export class Bears {
   /** Новый зверь у логова: уровень случайный (сильные реже). */
   private roll(m: Bear): void {
     const top = (m as unknown as { kg?: boolean }).kg ? LVL_MAX : LVL_MAX_MAIN;
-    const lvl = LVL_MIN + Math.floor((top - LVL_MIN + 1) * Math.pow(Math.random(), 1.6));
+    const lvl = LVL_MIN + Math.floor((top - LVL_MIN + 1) * Math.pow(seedU(m.seed), 1.6));   // COOP-BEAR 24.12: от логова, у всех один
     const k = Math.min(1, (lvl - LVL_MIN) / 25);
     m.lvl = lvl; m.sc = SC0 + (SC1 - SC0) * k + 0.4 * Math.max(0, (lvl - 40) / 20);
-    m.rt = rareRoll(); const rk = RARE_K[m.rt]!; m.sc *= RARE_SC[m.rt]!;   // MOB-RARE 10.12 (Дрон): редкий медведь — жизни и удар ×3/×6/×10, крупнее
+    m.rt = rareTier(m.seed); const rk = RARE_K[m.rt]!; m.sc *= RARE_SC[m.rt]!;   // MOB-RARE 10.12 (Дрон): редкий медведь — жизни и удар ×3/×6/×10, крупнее   // COOP-BEAR 24.12: редкость от логова
+    m.mine = false; m.gv = false; m.pup = false;   // COOP-BEAR
     m.hpMax = Math.round(140 * lvl * rk); m.atk = Math.round((28 + 1.6 * lvl) * rk); m.def = Math.round(35 + 1.4 * lvl);
     m.sense = 20 + lvl * 0.3;
     m.hp = m.hpMax; m.dir = m.home.clone(); m.fwd = this.anyTan(m.home); m.goal = null; m.foe = null; m.grudge.clear();
@@ -205,7 +220,9 @@ export class Bears {
     const dens = this.h.dens();
     if (!dens.length) return;
     dens.forEach((dn, i) => {
-      const m = { i, home: dn.dir.clone(), mount: dn.mount, kg: !!dn.kg, day: !!dn.day, grudge: new Grudge(), slot: -1, respawnAt: 0, swingT: 0, hitDone: false, spd: 0, sndT: rnd(2, 8), flinch: 0, held: false } as unknown as Bear;
+      const seed = denSeed(dn.dir);   // COOP-BEAR 24.12
+      const m = { i, home: dn.dir.clone(), mount: dn.mount, kg: !!dn.kg, day: !!dn.day, grudge: new Grudge(), slot: -1, respawnAt: 0, swingT: 0, hitDone: false, spd: 0, sndT: rnd(2, 8), flinch: 0, held: false, seed, key: 'b' + seed, hitT: 0 } as unknown as Bear;
+      this.byKey.set(m.key, m);   // COOP-BEAR
       const self = this;
       m.me = {
         kind: 'bear', get lvl() { return m.lvl; }, get r() { return self.rad(m); },
@@ -220,10 +237,15 @@ export class Bears {
   // ── бой с лордом ──
   // LOOT-BODY 28.11 (Дрон: «само в сумку ничего, всё лежит в трупе»): золото, шкуры и трофей лежат в теле медведя,
   // тело не пропадает, пока его не обыскали (до возрождения). Забирает тот, кто откроет тело: лорд тапом / кнопкой или питомец.
-  private give(m: Bear): void {
+  private give(m: Bear, n = 1): void {
     const H = this.h;
+    if (m.gv) return;   // COOP-BEAR 24.12: добыча за эту смерть уже выдана (ответ сервера и запасной таймер)
+    m.gv = true;
     H.killXp(m.lvl, m.hpMax, false, RARE_K[m.rt]!);   // RARE-SKILL 10.12 (Дрон): опыт ×во столько же, во сколько больше жизней
-    m.loot = { g: mobCrown(m.lvl, peltGrade(m.lvl) === 2) * RARE_K[m.rt]!, pn: peltRoll('bear') * RARE_K[m.rt]!, lvl: m.lvl };   // MOB-RARE 10.12: золото и шкуры ×редкость
+    const g0 = mobCrown(m.lvl, peltGrade(m.lvl) === 2) * RARE_K[m.rt]!, p0 = peltRoll('bear') * RARE_K[m.rt]!;   // MOB-RARE 10.12: золото и шкуры ×редкость
+    const k = Math.max(1, Math.floor(n)), mine = k === 1 || m.mine;   // COOP-BEAR 24.12: бивших k — каждому доля, остаток и трофей добившему (сумма не растёт)
+    m.loot = { g: Math.floor(g0 / k) + (mine ? g0 % k : 0), pn: Math.floor(p0 / k) + (mine ? p0 % k : 0), lvl: m.lvl, rug: mine && m.lvl >= RUG_LVL };
+    if (k > 1) H.toast('👥 ' + t('k.loot_split', { n: String(k) }));
     try { window.dispatchEvent(new CustomEvent('kw-bear-kill', { detail: m.lvl })); } catch { /* */ }   // OILFULL 23.11: лист чертежа у медведя 24+
     bearQAdd(m.lvl);   // BQ 20.11
     questKill('bear', m.rt);   // RANK-Q 17.12: медведь — сервер бросит шанс квестового предмета звания
@@ -243,7 +265,7 @@ export class Bears {
     const L = m.loot, H = this.h;
     m.loot = null;
     const g = H.reward(L.g, 'bear');   // MOB-RARE 10.12: свой потолок на сервере (drop.src.bear)
-    const pn = H.landCut ? H.landCut('pelt' + peltGrade(L.lvl), L.pn) : L.pn, rug = L.lvl >= RUG_LVL ? (H.landCut ? H.landCut('rug', 1) : 1) : 0;   // LAND-TAX 16.12: доля хозяину гектара или королю
+    const pn = H.landCut ? H.landCut('pelt' + peltGrade(L.lvl), L.pn) : L.pn, rug = L.rug ? (H.landCut ? H.landCut('rug', 1) : 1) : 0;   // LAND-TAX 16.12: доля хозяину гектара или королю   // COOP-BEAR: трофей — добившему
     if (rug > 0) peltAdd(L.lvl, pn); else peltDrop(L.lvl, pn);
     const pk = ['k.bear_pelt', 'k.bear_pelt_thick', 'k.bear_pelt_old'][peltGrade(L.lvl)]!;
     const tx = `+${g} 🪙  ·  🧶 ${t(pk)} +${pn}` + (rug > 0 ? `  ·  🏆 ${t('k.bear_trophy')} +1` : '') + (pn < L.pn ? `  ·  🏰 −${L.pn - pn}` : '');   // LAND-TAX 16.12
@@ -266,14 +288,16 @@ export class Bears {
     if (m.slot >= 0) H.flash?.(this.pool[m.slot]?.holder, r.crit);
     H.floatText(this.pos(m, this.hgt(m) + 0.5), `${r.dmg}${r.crit ? '!' : ''}`, r.crit ? '#ffd24a' : '#ffffff', r.crit);
     H.hitAt?.(this.pos(m, this.hgt(m) * 0.6), 'flesh');
-    if (m.hp <= 0) { this.die(m, true); return { dmg: r.dmg, kill: true }; }
+    m.hitT = performance.now();   // COOP-BEAR 24.12: мой удар — общий счёт сервера; добычу при общем бое выдаёт ответ сервера (give(n) через net())
+    const net = H.mobHit(m.key, r.dmg, m.hpMax, m.hp <= 0, (n) => this.give(m, n));
+    if (m.hp <= 0) { if (net) m.mine = true; this.die(m, !net); return { dmg: r.dmg, kill: true }; }
     // лорд ударил — бросает всё и идёт на него
     if (m.mode !== 'charge' && m.mode !== 'chase' && m.mode !== 'grab') { m.foe = null; this.set(m, 'chase'); m.roar = 1; this.sound(this.roarSnd, m, 1); }
     return { dmg: r.dmg, kill: false };
   }
   /** Удар от другой твари (brawl): без наград, слабый после нескольких ударов отступает. */
   private hurtBy(m: Bear, atk: number, from: Fighter): number {
-    if (!this.alive(m)) return 0;
+    if (!this.alive(m) || m.pup) return 0;   // COOP-BEAR 24.12: медведя ведёт игра другого лорда — драки со зверями считает она
     const H = this.h, r = H.dmg(atk, m.def);
     m.hp -= r.dmg; m.flinch = 0.25; m.grudge.note(from);
     if (m.slot >= 0 && this.arc(m.dir, H.heroDir()) < 60) H.floatText(this.pos(m, this.hgt(m) + 0.5), `${r.dmg}`, '#ffb070', false);
@@ -294,11 +318,11 @@ export class Bears {
   /** Дрон 08.11: кто сейчас бьётся с лордом — для боя без лорда (закрыл игру в бою). */
   fightSnap(): { lvl: number; hp: number; max: number; atk: number; def: number; boss?: number }[] {
     const hd = this.h.heroDir();
-    return this.near.filter((m) => (m.mode === 'charge' || m.mode === 'chase' || m.mode === 'grab') && !m.foe && m.hp > 0 && this.arc(m.dir, hd) < 30).map((m) => ({ lvl: m.lvl, hp: Math.round(m.hp), max: m.hpMax, atk: m.atk, def: m.def }));
+    return this.near.filter((m) => (m.mode === 'charge' || m.mode === 'chase' || m.mode === 'grab') && !m.foe && !m.pup && m.hp > 0 && this.arc(m.dir, hd) < 30).map((m) => ({ lvl: m.lvl, hp: Math.round(m.hp), max: m.hpMax, atk: m.atk, def: m.def }));
   }
   engaged(): boolean {
     const hd = this.h.heroDir();
-    for (const m of this.near) if ((m.mode === 'charge' || m.mode === 'chase' || m.mode === 'grab') && !m.foe && this.arc(m.dir, hd) < 30) return true;
+    for (const m of this.near) if ((m.mode === 'charge' || m.mode === 'chase' || m.mode === 'grab') && !m.foe && !m.pup && this.arc(m.dir, hd) < 30) return true;   // COOP-BEAR: медведь, который дерётся с напарником, — не мой бой
     return false;
   }
   arrowHit(p: pc.Vec3, atk: number): boolean {
@@ -333,6 +357,38 @@ export class Bears {
       out.push({ pos: () => this.pos(m), at: () => this.pos(m), alive: () => this.alive(m), hit: (atk: number) => this.takeHit(m, atk), h: this.hgt(m), r: this.rad(m) * 1.4 });
     }
     return out;
+  }
+  /** COOP-BEAR 24.12: общий медведь по ключу 'b…' — для applyMobs (жизни с сервера, смерть, добыча на скольких делить). */
+  net(key: string): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+    const m = this.byKey.get(key);
+    if (!m) return null;
+    return {
+      alive: () => this.alive(m), hp: () => m.hp, setHp: (n) => { m.hp = Math.min(m.hpMax, n); },
+      kill: (ago = 0) => { if (!this.alive(m)) return; this.die(m, false); m.t = ago; m.respawnAt = Date.now() + Math.max(0, (this.h.resp?.(m.home, RESPAWN) ?? RESPAWN) - ago) * 1000; },
+      give: (n) => this.give(m, n),
+    };
+  }
+  /** COOP-BEAR 24.12: кто ведёт медведя. Чужое ведение без боя не перебивает мой ИИ 8 с после моего удара (как MOB-OWN у волков). */
+  private netNs(m: Bear): NetMob | null {
+    if (!this.alive(m)) return null;
+    const ns = this.h.netGet?.(m.key) ?? null;
+    if (ns && !NET_FIGHT.has(ns.mo) && performance.now() - m.hitT < OWN_MS) return null;
+    return ns;
+  }
+  /** COOP-BEAR 24.12: медведя ведёт игра другого лорда — повторяем его движения (бьёт он того, с кем дерётся там). */
+  private puppet(m: Bear, ns: NetMob, dt: number): void {
+    const H = this.h, k = Math.min(1, dt * 8);
+    if (m.held) { m.held = false; H.holdHero?.(null); }
+    if (m.dir.dot(ns.d) < Math.cos(25 / H.R)) m.dir.copy(ns.d); else m.dir.lerp(m.dir, ns.d, k).normalize();
+    m.fwd.lerp(m.fwd, ns.f, k);
+    m.fwd.sub(m.dir.clone().mulScalar(m.fwd.dot(m.dir)));
+    if (m.fwd.lengthSq() < 1e-8) m.fwd = this.anyTan(m.dir); else m.fwd.normalize();
+    const mo = (NET_MODES.has(ns.mo) ? ns.mo : 'chase') as Mode;
+    if (m.mode !== mo) { m.mode = mo; m.t = 0; } else m.t += dt;
+    m.pup = true; m.foe = null; m.spd = ns.sp; m.swingT = ns.lift; m.hitDone = false;
+    m.flinch = Math.max(0, m.flinch - dt); m.roar = Math.max(0, m.roar - dt * 0.8);
+    m.rear = mo === 'grab' ? 0.55 : Math.max(0, m.rear - dt * 3);
+    m.mouth = mo === 'charge' || mo === 'grab' ? 1 : Math.max(0, m.mouth - dt * 2);
   }
   heroLost(): void { for (const m of this.near) if ((m.mode === 'charge' || m.mode === 'chase' || m.mode === 'prowl' || m.mode === 'grab') && !m.foe) this.set(m, 'back'); }
 
@@ -558,7 +614,16 @@ export class Bears {
       this.scanT -= dt;
       if (this.scanT <= 0) { this.scanT = 0.4; this.scan(hd); }
       const hp = H.heroPos(), safe = H.heroSafe(), map = H.mapMode();
-      for (const m of this.near) { this.think(m, dt, hd, hp, safe); this.draw(m, dt, hd, map); }
+      for (const m of this.near) {
+        const ns = this.netNs(m);   // COOP-BEAR 24.12: ведёт другой лорд — повторяем; веду я — шлю своё положение, пока медведь в деле
+        if (ns) this.puppet(m, ns, dt);
+        else {
+          if (m.pup) { m.pup = false; if (m.mode === 'grab') this.set(m, 'chase'); }   // ведущий пропал — дальше мой ИИ (схватить меня чужим «grab» нельзя)
+          this.think(m, dt, hd, hp, safe);
+          if (this.alive(m) && NET_MODES.has(m.mode)) H.netPut?.(m.key, m.dir, m.fwd, m.mode, m.spd, m.swingT);
+        }
+        this.draw(m, dt, hd, map);
+      }
     } catch (e) { console.warn('[bears]', e); }
   }
   info(): Record<string, unknown> {
