@@ -1748,7 +1748,7 @@ function kgSurmag(dmg, id) {
 // Олег 14.10: «награда за убитого делится на тех, кто с ним воевал, поровну» — на смерти запоминаем всех, кто бил
 // (m.who), и каждому отвечаем числом участников: клиент делит добычу на него. Убитый помнится, пока не возродится
 // (у каждого вида своё время), — зашедший позже видит тело, а не живого. Ответ — только изменения после mbv клиента.
-const KG_MOB_RESP = { w: 900000, m: 900000, l: 900000, n: 600000, e: 900000 };   // Дрон 08.11: монстры материков встают через 15 мин (n — нафты Кагуна, как было)
+const KG_MOB_RESP = { w: 900000, m: 900000, l: 900000, n: 600000, e: 900000, b: 360000 };   // Дрон 08.11: монстры материков встают через 15 мин (n — нафты Кагуна, как было)   // COOP-BEAR 24.12: b — медведи, тело лежит до возрождения (6 мин)
 const kgMobs = new Map(); let kgMobF = Date.now(), kgMobU = 0;
 /** CE-CROWN: общий монстр key убит и id его бил — true; жив или не бил — false; записи нет — null. */
 function kgMobDeadFor(key, id) { const m = kgMobs.get(String(key)); if (!m) return null; if (!m.dead) return false; return m.who.includes(String(id)); }
@@ -1760,7 +1760,7 @@ function kgMobStalest() { let bk = null, bs = Infinity; for (const [k, m] of kgM
  * Гробницы 15–30 — зона охоты (лучники — с «a», ×0,65), tomb35 — босс кладбища. По первой букве ключа: l — люмины, m — мораки, n — нафты, e — орлы.
  * Вид не назван — по первой букве ключа; незнакомый — как у оленя. Клиент не может назвать «1 жизнь» и уложить вожака одним ударом. */
 const KG_MOB_HP = { '': 820, deer: 820, wolf: 2300, alpha: 9300, ealpha: 279000, skel: 2000, bskel: 10600, tomb15: 2200, tomb15a: 1400, tomb20: 2300, tomb20a: 1500, tomb25: 2600, tomb25a: 1690, tomb30: 2800, tomb30a: 1820, tomb35: 13500, tomb35a: 8700, tguard: 21600, tking: 61200 };
-const KG_MOB_HP_K = { l: 1300, m: 3300, n: 5200, e: 1250 };
+const KG_MOB_HP_K = { l: 1300, m: 3300, n: 5200, e: 1250, b: 1890 };   // COOP-BEAR 24.12: медведь 15 ур. — 2100, 90%
 function kgMobFloor(k, kind) {
   if (kind && KG_MOB_HP[kind] != null) return KG_MOB_HP[kind];
   return KG_MOB_HP_K[String(k)[0]] || KG_MOB_HP[''];   // вид не назван или незнакомый — по букве ключа, иначе как у оленя
@@ -1834,7 +1834,7 @@ function kgMobHits(list, id, since) {
 // (его ИИ и решает, куда бежать и кого кусать). Он шлёт положение (mp), остальные рядом получают его и рисуют
 // монстра там же. Ведущий пропал на 1.5 с — монстра подхватывает следующий.
 const KG_MP_TTL = 1500, KG_MP_R = 420;
-const kgMpFight = (m) => m === 'chase' || m === 'attack';   // MOB-OWN 17.12
+const kgMpFight = (m) => m === 'chase' || m === 'attack' || m === 'charge' || m === 'grab';   // MOB-OWN 17.12   // COOP-BEAR 24.12: рывок и хватка медведя — тоже бой
 const kgMobPos = new Map();   // ключ → { o: id ведущего, at, s: [dx,dy,dz, fx,fy,fz, режим, скорость, подъём] }
 function kgMobPose(list, id, d) {
   const now = Date.now(); id = String(id);
