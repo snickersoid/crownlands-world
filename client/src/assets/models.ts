@@ -467,22 +467,6 @@ export class ModelStore {
     return p;
   }
 
-  /** Достать animation tracks из container-ассета (без instantiate меша). */
-  getAnimationTracks(key: ModelKey): { tracks: { name?: string }[]; names: string[] } {
-    const asset = this.assets.get(key);
-    if (!asset || !asset.resource) return { tracks: [], names: [] };
-    const res = asset.resource as ContainerResource;
-    const tracks: { name?: string }[] = [];
-    const names: string[] = [];
-    for (let i = 0; i < (res.animations?.length ?? 0); i++) {
-      const animAsset = res.animations![i]!;
-      const track = animAsset.resource as { name?: string } | null;
-      if (!track) continue;
-      tracks.push(track);
-      names.push((track.name && track.name.length > 0) ? track.name : `clip_${i}`);
-    }
-    return { tracks, names };
-  }
 
   /** Дефер 14.10: модель не загрузилась (сеть) — забыть неудачную попытку, чтобы следующий ensure() скачал её заново. */
   forget(key: ModelKey): void {
@@ -499,30 +483,6 @@ export class ModelStore {
     return !!a && !!a.resource;
   }
 
-  /**
-   * Наложить текстуру-образ (скин) по URL на все меши entity как diffuseMap.
-   * Текстура грузится и кэшируется по URL; если уже в кэше — применяется сразу,
-   * иначе — по завершении асинхронной загрузки.
-   */
-  applyTextureFromUrl(entity: pc.Entity, url: string): void {
-    const set = (tex: pc.Texture): void => {
-      entity.findComponents('render').forEach((c) => {
-        for (const mi of (c as pc.RenderComponent).meshInstances ?? []) {
-          const m = mi.material as pc.StandardMaterial | null;
-          if (m) { m.diffuseMap = tex; m.diffuse = new pc.Color(1, 1, 1); m.update(); }
-        }
-      });
-    };
-    const cached = this.texByUrl.get(url);
-    if (cached) { set(cached); return; }
-    this.app.assets.loadFromUrl(url, 'texture', (err: string | null, asset?: pc.Asset) => {
-      if (!err && asset && asset.resource) {
-        const tex = asset.resource as pc.Texture;
-        this.texByUrl.set(url, tex);
-        set(tex);
-      }
-    });
-  }
 
   /**
    * @returns свежеинстанцированный entity + animator,

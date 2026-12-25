@@ -1,4 +1,7 @@
-import type { InputAxis } from './joystick';
+export interface InputAxis {
+  x: number;
+  y: number;
+}
 
 /**
  * Клавиатурный ввод (WASD / стрелки) для тестов на ПК.

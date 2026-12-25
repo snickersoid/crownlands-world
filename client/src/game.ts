@@ -37,26 +37,6 @@ const PURPLE_GRANT_IDS = new Set<string>([
 ]);
 const PURPLE_GRANT_ITEMS = ARMORS.filter((a) => a.fiery).map((a) => a.id);
 
-// Лиги = ТЕ ЖЕ PvP-лиги Crownville (server/game.js LEAGUE_DEFS, задал Олег).
-// Ранг по боевой силе королевства (army.power из Crownville). Названия / иконки /
-// цвета / пороги зеркалят Crownville 1:1 — отдельных лиг в Survivors НЕТ.
-// Цвет лиги красит рыцаря и аватар владельца. Радуга от красного (низшая) к синему.
-export interface League { key: string; name: string; icon: string; color: string; min: number; }
-const LEAGUES: League[] = [
-  { key: 'pauper',   name: t('g.league-pauper'),   icon: '🥫', color: '#ff4d4d', min: 0 },
-  { key: 'bronze',   name: t('g.league-bronze'),   icon: '🥉', color: '#ff8a2b', min: 1_000 },
-  { key: 'silver',   name: t('g.league-silver'),   icon: '🥈', color: '#ffd21f', min: 10_000 },
-  { key: 'gold',     name: t('g.league-gold'),     icon: '🥇', color: '#46d16a', min: 100_000 },
-  { key: 'platinum', name: t('g.league-platinum'), icon: '💎', color: '#2fc7e0', min: 1_000_000 },
-  { key: 'legend',   name: t('g.league-legend'),   icon: '👑', color: '#4a7bff', min: 5_000_000 },
-];
-/** Возвращает лигу по боевой мощи (берём наивысшую, чей порог достигнут). */
-export function leagueForPower(power: number): League {
-  const p = Math.max(0, Number(power) || 0);
-  let out = LEAGUES[0]!;
-  for (const l of LEAGUES) { if (p >= l.min) out = l; }
-  return out;
-}
 
 export class Game {
   private app: pc.Application;

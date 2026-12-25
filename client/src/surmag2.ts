@@ -135,7 +135,6 @@ export class Surmag2 {
   timeK(): number { return Math.max(1, Math.min(4, this.net?.ck || 1)); }
   /** Доля поля добычи (порча); 1 — нет порчи. */
   fieldK(): number { return Math.max(0.2, Math.min(1, this.net?.cf || 1)); }
-  kagunRight(): boolean { return !!this.net?.kr; }
   /** Сейчас идёт подъём у руин (для сцены surmag-rise у тех, кто рядом). */
   rising(): boolean { const n = this.net; if (!n || n.ph !== 'flight') return false; const s = this.now() - n.at; return s >= 0 && s < n.rise; }
   wakeId(): number { return this.net?.wk || 0; }

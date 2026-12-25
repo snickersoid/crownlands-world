@@ -354,7 +354,6 @@ export class NewLands {
   }
   /** Владение для карты мира (подпись и карточка). */
   domainInfo(id: number): Dom | null { return (this.world?.domains || []).find((d: Dom) => d.id === id) || null; }
-  domainsAll(): Dom[] { return this.world?.domains || []; }
   /** С карты мира: открыть раздел «Земля» на выбранном владении. */
   openDomain(id: number): void { this.selDom = id; this.open('land'); }
 

@@ -18,42 +18,7 @@ const BACK_DEPTH: Record<string, number> = {
   'body-m-anim': 0.23, 'body-f-anim': 0.28, 'king-anim': 0.64, 'warrior-anim': 0.55, 'rider-anim': 0.2, 'spirit-anim': 0.8, 'warlord-anim': 0.3, 'cosmic-anim': 0.28,
 };
 
-/**
- * Статичные меши оружейной и их ригнутые боевые двойники: геометрия совпадает 1:1
- * (двойник = Armature ×1.35), отличается только сдвиг центра [x, z]. Под статичную фигуру
- * подкладываем невидимый скелет двойника — к его костям крепятся оружие в руке и щит на спине.
- */
-export const STATIC_TWIN: Record<string, { rig: ModelKey; off: [number, number] }> = {
-  'crown-guard': { rig: 'crown-guard-anim' as ModelKey, off: [-0.005, -0.149] },
-  'commander': { rig: 'commander-anim' as ModelKey, off: [-0.015, 0.047] },
-  'regent': { rig: 'regent-anim' as ModelKey, off: [-0.011, -0.029] },
-  'witch': { rig: 'witch-anim' as ModelKey, off: [-0.01, -0.042] },
-  'forest-warden': { rig: 'forest-warden-anim' as ModelKey, off: [-0.005, -0.058] },
-  'beregina': { rig: 'beregina-anim' as ModelKey, off: [-0.01, -0.007] },
-};
 
-/**
- * Подложить невидимый скелет боевого двойника под статичный меш. true — скелет есть.
- * rootPos/rootScale — ИСХОДНЫЙ трансформ корня статичного GLB (до перезаписи игрой): у всех,
- * кроме Берегини, корень несёт ×1.1985 и подъём +1.139 (Олег 30.09: иначе скелет в 1.2 раза
- * крупнее и на ~метр выше — щит и оружие висели над головой). Двойник ставим в пространство
- * исходного GLB: локально = (корень)⁻¹ · сдвиг.
- */
-export function addTwinSkeleton(models: ModelStore, staticKey: string, model: pc.Entity, rootPos?: pc.Vec3, rootScale = 1): boolean {
-  const tw = STATIC_TWIN[staticKey];
-  if (!tw || !models.has(tw.rig)) return false;
-  const inst = models.instantiate(tw.rig);
-  if (!inst?.entity) return false;
-  inst.entity.findComponents('render').forEach((c) => { (c as pc.RenderComponent).enabled = false; });
-  inst.entity.name = 'twin-skeleton';
-  model.addChild(inst.entity);
-  const k = rootScale || 1;
-  const rp = rootPos ?? pc.Vec3.ZERO;
-  const ts = inst.entity.getLocalScale();
-  inst.entity.setLocalScale(ts.x / k, ts.y / k, ts.z / k);
-  inst.entity.setLocalPosition((tw.off[0] - rp.x) / k, -rp.y / k, (tw.off[1] - rp.z) / k);
-  return true;
-}
 
 /**
  * Броня «на спину» (щит-рюкзак Паладина). Крепится к кости торса (chest/Spine02) — едет за

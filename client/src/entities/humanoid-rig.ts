@@ -427,16 +427,7 @@ export class HumanoidRig {
     this.bow = bow; this.bowBelly = belly; this.bowGripX = gripX;
   }
 
-  /** Слои для стрелы в руке (превью героя рисует свой слой). */
-  setArrowLayers(layers: number[]): void { this.arrowLayers = layers; }
 
-  /** Мировое направление «влево от героя» (от правого плеча к левому, по горизонтали) —
-   *  в превью цель ставим сюда: герой стоит к ней полубоком, лук вытянут в сторону. */
-  leftSide(): pc.Vec3 {
-    if (!this.lArm || !this.rArm) return new pc.Vec3(1, 0, 0);
-    const v = this.lArm.getPosition().clone().sub(this.rArm.getPosition()); v.y = 0;
-    return v.lengthSq() > 1e-8 ? v.normalize() : new pc.Vec3(1, 0, 0);
-  }
 
   hideArrow(): void { if (this.arrow) this.arrow.enabled = false; }
 
@@ -814,44 +805,6 @@ export class HumanoidRig {
     }
   }
 
-  /**
-   * Поза «набирает силу» (Олег 04.10, Сурмаг): стоит, ноги шире плеч, руки разведены в стороны
-   * ладонями к небу, грудь раскрыта, голова запрокинута вверх. `fwd` — мировое «вперёд» тела.
-   */
-  invoke(w: number, fwd: pc.Vec3): void {
-    if (w <= 0.001) return;
-    const U = this.up;
-    const F = fwd.clone().sub(U.clone().mulScalar(fwd.dot(U)));
-    if (F.lengthSq() < 1e-8) return;
-    F.normalize();
-    const Lf = new pc.Vec3().cross(U, F).normalize();
-    const L = this.limbL, R = this.limbR;
-    if (L && R) {
-      for (const [me, other] of [[L, R], [R, L]] as [Limb, Limb][]) {
-        const thigh = me.thigh!, shin = me.shin!, foot = me.foot!;
-        const out = this.outward(thigh, other.thigh!);
-        const hip = thigh.getPosition().clone();
-        const Lg = shin.getPosition().distance(hip) + foot.getPosition().distance(shin.getPosition());
-        const target = hip.clone().add(out.clone().mulScalar(0.24 * Lg)).sub(U.clone().mulScalar(0.95 * Lg));
-        this.ik(thigh, shin, foot, target, F.clone().add(out.clone().mulScalar(0.2)), w);
-        if (me.toe) this.aimSegment(foot, me.toe, F.clone().mulScalar(0.9).add(out.clone().mulScalar(0.3)).sub(U.clone().mulScalar(0.35)), w);
-      }
-    }
-    const spines = this.spineChain();
-    const top = spines[spines.length - 1];
-    if (top && this.neck) this.aimSegment(top, this.neck, U.clone().sub(F.clone().mulScalar(0.22)), w);
-    for (const [arm, fore, hand, side] of [[this.rArm, this.rFore, this.rHand, -1], [this.lArm, this.lFore, this.lHand, 1]] as [pc.Entity | null, pc.Entity | null, pc.Entity | null, number][]) {
-      if (!arm || !fore || !hand) continue;
-      const out = Lf.clone().mulScalar(side);
-      this.aimSegment(arm, fore, out.clone().add(U.clone().mulScalar(0.28)).sub(F.clone().mulScalar(0.12)), w);
-      this.aimSegment(fore, hand, out.clone().add(U.clone().mulScalar(0.75)).sub(F.clone().mulScalar(0.05)), w);
-    }
-    if (this.neck && this.head) this.aimSegment(this.neck, this.head, U.clone().sub(F.clone().mulScalar(0.47)), w);
-    if (this.head) {
-      const kids = this.head.children.filter((c): c is pc.Entity => c instanceof pc.Entity && /head_?end$/i.test(c.name ?? ''));
-      if (kids[0]) this.aimSegment(this.head, kids[0], U.clone().mulScalar(0.64).sub(F.clone().mulScalar(0.77)), w);
-    }
-  }
 
   /**
    * Поза «вбирает тьму» (Олег 12.10, Сурмаг: прежняя — руки в стороны и дрожь — выглядела как удар током).

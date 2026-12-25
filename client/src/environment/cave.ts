@@ -102,8 +102,7 @@ export const caveWpnLeft = (now = Date.now()): number => { let t = 0; try { t = 
 // Стреляет, когда видит лорда по прямой; близко — пятится. По лучнику урон ×2 (щит лорда гасит 70% стрелы — в kingdom-world.ts).
 const ARCH_ON = true, ARCH_RANGE = 18, ARCH_MIN = 5, ARCH_DRAW = 1.5, ARCH_REST = 1.3, ARCH_HIT_K = 1;   // Дрон 17.10 (3): х2 урон по лучникам убран
 // Дрон 27.10: на выходе третьего этажа (перед порталом домой) — Страж выхода, огромный Морак. Пока жив, портал не пускает.
-// Опыт и золото — как у старшего его уровня × BOSS_REWARD (Король Могильника ×7). Воскресает с обновлением пещеры (раз в 3 ч).
-const BOSS_ON = false /* Дрон 20.11: Стража выхода убрали */, BOSS_LVL = 50, BOSS_HP = 60000, BOSS_ATK = 140, BOSS_DEF = 120, BOSS_SC = 2.2, BOSS_REWARD = 10;
+
 
 type Kind = 'skel' | 'wolf' | 'morak';
 interface FloorDef {
@@ -125,7 +124,6 @@ const FLOORS: FloorDef[] = [
   { kind: 'morak', n: 6, seed: 0xca7e03, mobs: 9, lvl: [30, 40], hp: [1840, 2450], atk: [71, 94], def: [80, 80], crown: [38, 50],   // Олег 15.10: уровни 30–40, золото по уровню, до 50
     sight: 4, speed: 9, reach: 4.4, swing: 1.5, h: 2.9, sc: [1.3, 1.3], tint: [0.78, 1.0, 0.82] },
 ];
-const BOSSD: FloorDef = { ...FLOORS[2]!, sight: 5, speed: 8, reach: 4.4 * BOSS_SC / 1.3, swing: 1.9, h: 2.9 * BOSS_SC / 1.3 };   // Дрон 27.10: Страж выхода
 
 export interface CaveSkel { entity: pc.Entity; bow?: pc.Entity | null; play(): void; update(dt: number): void; reset(): void }
 export interface CaveHost {
@@ -197,8 +195,6 @@ interface Mob {
   gaitT?: number; pauseT?: number; burstT?: number; leapCd?: number;
   poise?: number; daze?: number;              // Олег 13.10: стойкость (копится от ударов) и сколько ещё ошеломлён
   arch?: boolean;                             // Дрон 17.10 (2): лучник
-  boss?: boolean;                             // Дрон 27.10: Страж выхода
-  lastD?: number; fleeT?: number;             // Дрон 07.11: Страж — прошлое расстояние до цели и сколько она уже убегает
 }
 interface DeadRec { until: number; goneAt: number; crown: number; x: number; z: number; bp?: number }
 interface Slot { holder: pc.Entity; owner: number; skel?: CaveSkel; hrig?: HumanoidRig | null; body?: pc.Entity; beast?: BeastRig | null; mrig?: MorakRig }
@@ -228,8 +224,6 @@ export class Cave {
   private mobs: Mob[] = [];
   private pool: Slot[] = [];
   private res: pc.ContainerResource | null = null;
-  private lastKill: Mob | null = null;   // CORPSE-SCR 11.11: последний убитый (сюда ляжет свиток)
-  private lastKillAt = 0;
   private dead = new Map<string, DeadRec>();  // «этаж:моб» → когда воскреснет, тело и золото в нём
   private sparks: { e: pc.Entity; v: pc.Vec3; t: number }[] = [];
   private sparkMat: pc.StandardMaterial | null = null;
@@ -470,16 +464,6 @@ export class Cave {
       return { i, px: x, pz: z, x, z, fx: Math.cos(a), fz: Math.sin(a), lvl, maxHp: hp, hp, atk: Math.round(lerp(def.atk, lf) * (arch ? 0.8 : 1)), def: Math.round(lerp(def.def, lf) * (arch ? 0.6 : 1)),
         sc: lerp(def.sc, lf), mode: 'idle' as Mode, t: 0, speed: 0, swingT: 0, hitDone: false, recT: 0, home: this.bfs(c), slot: -1, hitAt: 0, foe: false, loot: 0, goneAt: 0, flinch: 0, kx: 0, kz: 0, arch };
     });
-    // Дрон 27.10: Страж выхода — в проходе перед порталом домой (соседняя с порталом клетка, ближняя ко входу), мордой ко входу
-    if (BOSS_ON && this.floor === FLOORS.length - 1) {
-      let bc = -1;
-      for (const n of [far - 1, far + 1, far - G, far + G]) if (this.open[n] && this.dist[n]! >= 0 && (bc < 0 || this.dist[n]! < this.dist[bc]!)) bc = n;
-      if (bc >= 0) {
-        const x = this.cx(bc % G), z = this.cx(Math.floor(bc / G)), l = Math.hypot(x - this.cx(far % G), z - this.cx(Math.floor(far / G))) || 1;
-        this.mobs.push({ i: this.mobs.length, px: x, pz: z, x, z, fx: (x - this.cx(far % G)) / l, fz: (z - this.cx(Math.floor(far / G))) / l, lvl: BOSS_LVL, maxHp: BOSS_HP, hp: BOSS_HP, atk: BOSS_ATK, def: BOSS_DEF,
-          sc: BOSS_SC, mode: 'idle', t: 0, speed: 0, swingT: 0, hitDone: false, recT: 0, home: this.bfs(bc), slot: -1, hitAt: 0, foe: false, loot: 0, goneAt: 0, flinch: 0, kx: 0, kz: 0, boss: true });
-      }
-    }
     const now = Date.now();
     for (const m of this.mobs) {
       const r = this.dead.get(this.floor + ':' + m.i);
@@ -999,8 +983,8 @@ export class Cave {
     if (!this.active) return null;
     const def = FLOORS[this.floor]!;
     const m = this.mobs.filter((o) => (o.mode === 'chase' || o.mode === 'attack') && this.shown(o)).map((o) => ({
-      i: o.i, lvl: o.lvl, hp: Math.round(o.hp), max: o.maxHp, atk: o.atk, def: o.def, rk: o.boss ? BOSS_REWARD : 1, arch: o.arch ? 1 : 0,
-      sw: o.arch ? ARCH_DRAW + ARCH_REST : (o.boss ? BOSSD.swing : def.swing) + 0.5, x: Math.round(o.x * 10) / 10, z: Math.round(o.z * 10) / 10,
+      i: o.i, lvl: o.lvl, hp: Math.round(o.hp), max: o.maxHp, atk: o.atk, def: o.def, rk: 1, arch: o.arch ? 1 : 0,
+      sw: o.arch ? ARCH_DRAW + ARCH_REST : def.swing + 0.5, x: Math.round(o.x * 10) / 10, z: Math.round(o.z * 10) / 10,
     }));
     return m.length ? { f: this.floor, m } : null;
   }
@@ -1021,7 +1005,7 @@ export class Cave {
     for (const m of this.mobs) {
       if (!this.live(m) || !this.shown(m)) continue;
       const d = this.mobPos(m).sub(hp), dl = d.length();
-      if (dl > reach + (m.boss ? 2.4 : FLOORS[this.floor]!.kind === 'morak' ? 1.2 : 0.4)) continue;
+      if (dl > reach + (FLOORS[this.floor]!.kind === 'morak' ? 1.2 : 0.4)) continue;
       if (dl > 1.6 && d.mulScalar(1 / dl).dot(f) < 0.1) continue;
       this.takeHit(m, atk, false, hx, hz);
     }
@@ -1032,8 +1016,8 @@ export class Cave {
     const [x, z] = this.localOf(p.clone().normalize()), y = p.length() - R;
     for (const m of this.mobs) {
       if (!this.live(m) || !this.shown(m)) continue;
-      if (y < -0.5 || y > (m.boss ? BOSSD.h : H) + 0.6) continue;
-      const dx = x - m.x, dz = z - m.z, rr = m.boss ? 2.5 : 1.5;
+      if (y < -0.5 || y > H + 0.6) continue;
+      const dx = x - m.x, dz = z - m.z, rr = 1.5;
       if (dx * dx + dz * dz > rr * rr) continue;
       this.takeHit(m, atk, false, m.x + m.fx, m.z + m.fz, 0.5);
       return true;
@@ -1041,18 +1025,18 @@ export class Cave {
     return this.solid(p);
   }
   private takeHit(m: Mob, atk: number, horse = false, ax?: number, az?: number, push = 1): { dmg: number; kill: boolean } {
-    const H = this.host, def = m.boss ? BOSSD : FLOORS[this.floor]!, r = H.dmg(atk, m.def);
+    const H = this.host, def = FLOORS[this.floor]!, r = H.dmg(atk, m.def);
     if (m.arch) r.dmg = Math.round(r.dmg * ARCH_HIT_K);   // Дрон 17.10 (2): по лучнику урон ×2
     m.hp -= r.dmg; m.hitAt = Date.now();
     // Дрон 10.10 «не ясно, по скелету бью или по воздуху»: моб отшатывается и отлетает от удара, искры, звук
     if (ax !== undefined && az !== undefined) {
       const dx = m.x - ax, dz = m.z - az, l = Math.hypot(dx, dz);
-      if (l > 1e-3) { const k = (r.crit ? 6.5 : 4.5) * push * (m.boss ? 0.15 : 1); m.kx = dx / l * k; m.kz = dz / l * k; }
-      m.flinch = m.boss ? 0 : FLINCH;   // Дрон 07.11: Страж от каждого удара не замирает (под серией ударов стоял столбом)
+      if (l > 1e-3) { const k = (r.crit ? 6.5 : 4.5) * push; m.kx = dx / l * k; m.kz = dz / l * k; }
+      m.flinch = FLINCH;
       // Олег 13.10: вспышка и брызги в точке удара; серия ударов ошеломляет — моб шатается и не бьёт
       H.hitAt?.(this.mobPos(m, def.h * 0.55), def.kind === 'skel' ? 'bone' : 'flesh');
       m.poise = (m.poise ?? 0) + (r.crit ? 2 : 1);
-      if (m.hp > 0 && m.poise >= (m.boss ? 10 : def.kind === 'morak' ? 4 : 3)) {   // Дрон 27.10: Стража ошеломить труднее
+      if (m.hp > 0 && m.poise >= (def.kind === 'morak' ? 4 : 3)) {
         m.poise = 0; m.daze = 1.0; m.pauseT = 0;
         if (m.mode === 'attack') { m.mode = 'chase'; m.t = 0; }
         H.floatText(this.mobPos(m, def.h + 1.3), '💫', '#ffe9a0', false); H.dazed?.();
@@ -1064,13 +1048,11 @@ export class Cave {
     if (m.hp <= 0) {
       m.hp = 0; m.mode = 'dead'; m.t = 0; m.speed = 0;
       // Дрон 10.10: золото лежит в теле, пока не обыщут (лорд или питомец); необысканное тело — 10 минут
-      m.loot = m.boss ? mobCrown(m.lvl, true) * BOSS_REWARD : Math.round(mobCrown(m.lvl) * (FLOORS[this.floor]?.kind === 'morak' ? CAVE_MORAK_GOLD_K : 1));   // CAVE-MGOLD   // Дрон 27.10: Страж — как старший × BOSS_REWARD   // Дрон 16.10: золото только по уровню (def.crown не используется)   // Олег 15.10: Морак — по уровню, до 50
+      m.loot = Math.round(mobCrown(m.lvl) * (FLOORS[this.floor]?.kind === 'morak' ? CAVE_MORAK_GOLD_K : 1));   // CAVE-MGOLD   // Дрон 27.10: Страж — как старший × BOSS_REWARD   // Дрон 16.10: золото только по уровню (def.crown не используется)   // Олег 15.10: Морак — по уровню, до 50
       m.goneAt = Infinity;   // Дрон 02.11: необысканное тело лежит, пока не заберут лут (было CORPSE_T)
-      m.bp = 0; this.lastKill = m; this.lastKillAt = Date.now();   // CORPSE-SCR 11.11: сюда ляжет свиток, если выпадет
+      m.bp = 0;
       this.dead.set(this.floor + ':' + m.i, { until: Date.now() + RESPAWN * 1000, goneAt: m.goneAt, crown: m.loot, x: m.x, z: m.z }); this.saveDead();   // Дрон 04.11: до обновления пещеры
-      if (m.boss) { H.killXp(m.lvl, m.maxHp, true, BOSS_REWARD); H.toast('👑 ' + t('k.cave_boss_win')); }
-      else H.killXp(m.lvl, m.maxHp);
-      if (!m.boss && FLOORS[this.floor]?.kind === 'morak') questKill('cmorak');   // RANK-Q 17.12: Морак 3-го этажа — «Венец Морака»
+      if (FLOORS[this.floor]?.kind === 'morak') questKill('cmorak');   // RANK-Q 17.12: Морак 3-го этажа — «Венец Морака»
       return { dmg: r.dmg, kill: true };
     }
     if (horse) m.petAt = Date.now(); else { m.lordAt = Date.now(); if (m.foe && Date.now() - (m.petAt ?? 0) > 3000) m.foe = false; }   // Дрон 07.11: бьёт питомца, а лорд бьёт его, питомец же его не бил 3 с — переключается на лорда
@@ -1112,17 +1094,6 @@ export class Cave {
     if (g > 0) this.host.floatText(this.mobPos(best, 1.6), `+${g} 🪙`, '#ffd24a', true);
     if (sc > 0) this.host.scroll?.(sc);
     return g;
-  }
-  /** CORPSE-SCR 11.11 (Дрон: «заточки падают в труп скелета, их надо поднимать»): n свитков — в тело последнего убитого (до 3 мин) или любое тело этажа. false — тела нет. */
-  addScroll(n: number): boolean {
-    if (!this.active || !(n > 0)) return false;
-    const now = Date.now(), lk = this.lastKill;
-    const m = lk && this.mobs.includes(lk) && lk.mode === 'dead' && now - this.lastKillAt < 180000 ? lk : this.mobs.find((x) => this.corpse(x, now)) || null;
-    if (!m) return false;
-    m.bp = (m.bp || 0) + Math.floor(n); m.goneAt = Infinity;   // тело со свитком лежит, пока не поднимут (как необысканное)
-    const rec = this.dead.get(this.floor + ':' + m.i);
-    if (rec) { rec.bp = m.bp; rec.goneAt = Infinity; this.saveDead(); }
-    return true;
   }
   /** Ближайшее к точке d тело с добычей, до которого от лорда коридором рукой подать, — цель питомца-сборщика. */
   lootSpot(d: pc.Vec3): pc.Vec3 | null {
@@ -1370,10 +1341,7 @@ export class Cave {
     if (hc >= 0 && this.open[hc] && hc !== this.hCell) { this.hCell = hc; this.hf = this.bfs(hc); }
     // портал
     const G = this.G, ex = this.cx(this.endC % G), ez = this.cx(Math.floor(this.endC / G));
-    const guard = this.floor === FLOORS.length - 1 ? this.mobs.find((m) => m.boss && m.mode !== 'dead') : undefined;   // Дрон 27.10: Страж жив — выход закрыт
-    if (guard && !H.torch?.() && Math.hypot(hx - ex, hz - ez) < PORTAL_R + 2) {
-      if (this.T - this.gateT > 4) { this.gateT = this.T; H.toast('👑 ' + t('k.cave_boss_gate')); }
-    } else if (H.inFight?.() && Math.hypot(hx - ex, hz - ez) < PORTAL_R + 2) {   // Дрон 01.11: в бою из пещеры не выйти; Дрон 03.11: и на другой этаж не перейти
+    if (H.inFight?.() && Math.hypot(hx - ex, hz - ez) < PORTAL_R + 2) {   // Дрон 01.11: в бою из пещеры не выйти; Дрон 03.11: и на другой этаж не перейти
       if (this.T - this.gateT > 4) { this.gateT = this.T; H.toast('⚔️ ' + t(this.floor === FLOORS.length - 1 ? 'k.cave_exit_fight' : 'k.cave_floor_fight')); }
     } else if (Math.hypot(hx - ex, hz - ez) < PORTAL_R) {
       const go = (): void => {   // Олег 14.10: ролики входа в портал и выхода, перенос — на стыке
@@ -1418,7 +1386,7 @@ export class Cave {
     for (const m of this.mobs) if (m.mode === 'attack' && !m.foe && !m.arch) this.biters++;
     for (const m of this.mobs) {
       if (!this.active) break;   // лорд пал — пещера уже разобрана
-      const md = m.boss ? BOSSD : def;   // Дрон 27.10: у Стража свои рост, дальность и замах
+      const md = def;
       this.think(m, md, dt, hx, hz);
       if (m.slot >= 0) this.draw(m, this.pool[m.slot]!, md, dt, map);
       else if (!map && m.mode === 'dead' && (m.loot > 0 || (m.bp || 0) > 0) && Math.hypot(m.x - hx, m.z - hz) < SHOW_R)   // Дрон 02.11: тело без модели всё равно видно по 🎒
@@ -1462,7 +1430,6 @@ export class Cave {
       }
     }
     const d = Math.hypot(hx - m.x, hz - m.z);
-    if (m.boss) { m.fleeT = m.mode === 'chase' && d - (m.lastD ?? d) > dt * 2 ? (m.fleeT ?? 0) + dt : Math.max(0, (m.fleeT ?? 0) - dt * 2); m.lastD = d; }   // Дрон 07.11: цель отходит быстрее 2 м/с
     switch (m.mode) {
       case 'idle': {
         m.speed = 0;
@@ -1477,18 +1444,15 @@ export class Cave {
         m.gaitT = (m.gaitT ?? 0) - dt;
         if (m.gaitT <= 0) {
           m.gaitT = 1.5 + Math.random() * 3.5;
-          if (def.kind !== 'skel' && !m.boss && !onHorse && d > 7 && d < 22 && path <= 3 && Math.random() < 0.3) m.pauseT = 0.35 + Math.random() * 0.8;
+          if (def.kind !== 'skel' && !onHorse && d > 7 && d < 22 && path <= 3 && Math.random() < 0.3) m.pauseT = 0.35 + Math.random() * 0.8;
         }
-        const busy = !onHorse && !m.boss && this.biters >= 2;   // Дрон 07.11: Страж очереди не ждёт
-        // Дрон 07.11: Страж — противник убегает: резкий прыжок на него (по прямой видно, до 20 м)
-        const flee = !!m.boss && (m.fleeT ?? 0) > 0.3 && d > def.reach * 0.8 && d < 20 && m.leapCd <= 0 && m.recT <= 0 && this.los(m.x, m.z, hx, hz);
-        const leap = flee || (def.kind !== 'skel' && !onHorse && !busy && path <= 1 && d > def.reach + 1.5 && d < def.reach + 5 && m.leapCd <= 0 && Math.random() < dt * 1.5);
-        if ((d < def.reach || leap) && (path <= 1 || onHorse || flee) && m.recT <= 0 && !busy) {
+        const busy = !onHorse && this.biters >= 2;   // Дрон 07.11: Страж очереди не ждёт
+        const leap = (def.kind !== 'skel' && !onHorse && !busy && path <= 1 && d > def.reach + 1.5 && d < def.reach + 5 && m.leapCd <= 0 && Math.random() < dt * 1.5);
+        if ((d < def.reach || leap) && (path <= 1 || onHorse) && m.recT <= 0 && !busy) {
           m.mode = 'attack'; m.swingT = 0; m.hitDone = false; m.hit2 = false; m.speed = 0; m.pauseT = 0;
           if (!onHorse) this.biters++;
           const r = Math.random();
-          if (flee) { m.style = 1; m.swK = 0.8; m.leapCd = 3.5 + Math.random() * 2; m.fleeT = 0; H.floatText(this.mobPos(m, def.h + 1.3), '💢', '#ff7a5a', false); }
-          else if (leap) { m.style = 1; m.swK = 0.75; m.leapCd = 5 + Math.random() * 4; }
+          if (leap) { m.style = 1; m.swK = 0.75; m.leapCd = 5 + Math.random() * 4; }
           else if (m.quick) { m.quick = false; m.style = 0; m.swK = 0.6; }
           else { m.style = r < 0.2 ? 2 : r < 0.42 ? 3 : 0; m.swK = 0.85 + Math.random() * 0.4; }
           break;
@@ -1500,7 +1464,7 @@ export class Cave {
           break;
         }
         const sp = def.speed * (m.burstT > 0 ? 1.35 : 1);
-        if ((d > def.reach - 0.9 || (m.boss && path > 1)) && !(busy && d < def.reach + 3.5)) {   // Дрон 07.11: Страж рядом, но через угол стены — обходит, а не стоит
+        if ((d > def.reach - 0.9) && !(busy && d < def.reach + 3.5)) {
           if (onHorse && d < CELL * 1.5) this.stepTo(m, hx, hz, m.recT > 0 ? def.speed * 0.4 : sp, dt);
           else this.follow(m, this.hf, hx, hz, m.recT > 0 ? def.speed * 0.4 : sp, dt);
           // не слипаться в одну точку
@@ -1519,7 +1483,7 @@ export class Cave {
         const sw = def.swing * (m.swK ?? 1), st = m.style ?? 0;
         const ph = m.swingT / sw;
         // прыжок: летит к лорду, пока не ударит
-        if (st === 1 && ph < 0.6 && d > def.reach * 0.7) this.stepTo(m, hx, hz, Math.min(m.boss ? 28 : 22, Math.max(def.speed, (d - 1.2) / Math.max(0.08, (0.6 - ph) * sw))), dt);
+        if (st === 1 && ph < 0.6 && d > def.reach * 0.7) this.stepTo(m, hx, hz, Math.min(22, Math.max(def.speed, (d - 1.2) / Math.max(0.08, (0.6 - ph) * sw))), dt);
         // ложный выпад: замах обрывается — и сразу настоящий быстрый удар
         if (st === 2 && ph >= 0.45) { m.mode = 'chase'; m.t = 0; m.recT = 0.12; m.quick = true; break; }
         const second = st === 3 && m.hitDone && !m.hit2 && ph >= 0.82;
@@ -1581,8 +1545,7 @@ export class Cave {
     if (h.enabled !== on) h.enabled = on;
     if (!on) return;
     const fall = m.mode === 'dead' ? Math.min(1, m.t / 0.7) : 0, fe = fall * fall * (3 - 2 * fall);
-    const hop = m.boss && m.mode === 'attack' && m.style === 1 ? Math.sin(Math.PI * Math.min(1, m.swingT / (def.swing * (m.swK ?? 1) * 0.6))) * 2.2 : 0;   // Дрон 07.11: прыжок Стража — взлетает над землёй
-    h.setPosition(this.mobPos(m, 0.2 * fe + hop));
+    h.setPosition(this.mobPos(m, 0.2 * fe));
     H.orient(h, this.dirOf(m.x, m.z), 0, this.fwdOf(m.fx, m.fz));
     if (fe > 0) { if (def.kind === 'wolf') h.rotateLocal(0, 0, 88 * fe); else h.rotateLocal(-86 * fe, 0, 0); }
     else if ((m.daze ?? 0) > 0) { const k = Math.min(1, m.daze! / 0.25); h.rotateLocal((-8 + Math.sin(this.T * 9) * 5) * k, Math.sin(this.T * 13 + m.i) * 16 * k, Math.sin(this.T * 7.3) * 11 * k); }   // ошеломлён: шатается
@@ -1608,13 +1571,13 @@ export class Cave {
     } else if (sl.mrig) {
       sl.mrig.update(dt, m.mode === 'chase' || m.mode === 'return' ? m.speed : 0, { perch: false, spread: m.mode === 'dead', air: m.mode === 'dead', atk: ph, sniff: false });
     }
-    qiGlow(h, !m.boss && def.kind === 'morak' && FLOORS[this.floor]?.kind === 'morak' ? 'cmorak' : '', 0, m.mode !== 'dead');   // QI-LIT 18.12
+    qiGlow(h, def.kind === 'morak' && FLOORS[this.floor]?.kind === 'morak' ? 'cmorak' : '', 0, m.mode !== 'dead');   // QI-LIT 18.12
     const mc = this.cellAt(m.x, m.z), mp = mc >= 0 && this.hf.length ? this.hf[mc]! : -1;
     if (m.mode !== 'dead' && mp >= 0 && mp <= 6) {   // метка — только у тех, до кого рукой подать (не через полпещеры)
-      const name = m.boss ? '👑 ' + t('k.cave_boss') : def.kind === 'skel' ? (m.arch ? '🏹💀 ' : '💀 ') + t('k.cave_skel') : def.kind === 'wolf' ? '🐺 ' + t('k.wolf') : '👁 ' + t('k.morak');
+      const name = def.kind === 'skel' ? (m.arch ? '🏹💀 ' : '💀 ') + t('k.cave_skel') : def.kind === 'wolf' ? '🐺 ' + t('k.wolf') : '👁 ' + t('k.morak');
       H.tag('cave' + m.slot, this.mobPos(m, def.h * (def.kind === 'skel' ? m.sc / 1.15 : 1) + 0.7),
-        (!m.boss && def.kind === 'morak' && FLOORS[this.floor]?.kind === 'morak' ? qiTagHtml('cmorak', 0) : '') + `<div style="font:900 13px system-ui,sans-serif;color:#ffe3c0;text-align:center;text-shadow:0 1px 3px #000,0 0 6px #000">${mobName(name, m.lvl, m)}</div>`
-        + (m.boss || m.hp < m.maxHp || m.mode === 'chase' || m.mode === 'attack' ? H.hpBar(m.hp, m.maxHp, 'linear-gradient(90deg,#7a1d1d,#ff7a5a)') : ''));
+        (def.kind === 'morak' && FLOORS[this.floor]?.kind === 'morak' ? qiTagHtml('cmorak', 0) : '') + `<div style="font:900 13px system-ui,sans-serif;color:#ffe3c0;text-align:center;text-shadow:0 1px 3px #000,0 0 6px #000">${mobName(name, m.lvl, m)}</div>`
+        + (m.hp < m.maxHp || m.mode === 'chase' || m.mode === 'attack' ? H.hpBar(m.hp, m.maxHp, 'linear-gradient(90deg,#7a1d1d,#ff7a5a)') : ''));
     }
   }
 

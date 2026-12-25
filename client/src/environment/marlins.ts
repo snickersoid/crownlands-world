@@ -321,16 +321,6 @@ export class Marlins {
   /** Олег 11.11 («марлин плывёт по воздуху и по суше»): вода тут и на экране — по карте океана (oceanScore < sc) И рельеф
    *  под точкой ниже ровной глади (океан рельефом не поднимается; где рельеф выше воды — на экране суша). */
   water(d: pc.Vec3, sc = DEEP): boolean { return this.h.wet(d) < sc && (!relief.active || relief.h(d) < SEA_FLOOR); }
-  /** Для робота: рельеф под водой вокруг лорда (где по карте глубоко). */
-  probe(): Record<string, unknown> {
-    const hd = this.h.heroDir(), deep: number[] = [], coast: number[] = [];
-    for (let k = 0; k < 800; k++) {
-      const d = this.off(hd, Math.random() * TAU, rnd(5, 260)), sc = this.h.wet(d);
-      if (sc < DEEP) deep.push(+relief.h(d).toFixed(2)); else if (sc < -5) coast.push(+relief.h(d).toFixed(2));
-    }
-    const st = (hs: number[]): Record<string, number> => { hs.sort((a, b) => a - b); const q = (f: number): number => hs[Math.floor(f * (hs.length - 1))] ?? NaN; return { n: hs.length, min: q(0), med: q(0.5), p90: q(0.9), max: q(1), up: hs.filter((h) => h >= SEA_FLOOR).length }; };
-    return { active: relief.active, deep: st(deep), coast: st(coast) };
-  }
   private spawnSpot(c: pc.Vec3, rMin: number, rMax: number): pc.Vec3 | null {
     for (let k = 0; k < 24; k++) {
       const d = this.off(c, Math.random() * TAU, rnd(rMin, rMax));
@@ -987,7 +977,5 @@ class Fishing {
   info(): Record<string, unknown> {
     return { st: this.st, can: this.canHere, yard: this.h.yardLvl(), kind: this.kind.id, kg: this.kg, dist: +this.dist.toFixed(1), tens: +this.tens.toFixed(2), pulling: this.pulling, hold: this.hold, marlin: this.marlin?.i ?? null, water: this.waterD, why: this.why, bag: fishBag() };
   }
-  /** Для робота: нажать/отпустить «Тянуть», подсечь. */
-  press(on: boolean): void { if (this.st === 'fight') this.hold = on; else if (on) this.up(true); }
   destroy(): void { this.rod?.destroy(); this.bobE?.destroy(); this.btn?.remove(); this.panel?.remove(); this.rod = null; this.bobE = null; }
 }

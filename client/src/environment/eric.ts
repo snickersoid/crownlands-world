@@ -22,7 +22,7 @@ function loadTalk(): Promise<Talk | null> {
   return talkP;
 }
 
-export const ERIC_URL = 'assets/models/eric.glb?v=4';   // v4 (Олег 23.12): новый Эрик целиком — по картинке с Ингрид в Кроунвиле (Flow → Meshy), лицо из роликов
+export const ERIC_URL = 'assets/models/eric.glb?v=5';   // v4 (Олег 23.12): новый Эрик целиком — по картинке с Ингрид в Кроунвиле (Flow → Meshy), лицо из роликов
 export const ERIC_ID = 'eric';
 const ERIC_KEY = 'surv:kw-eric-v1';
 const SCALE = 1.08;              // чуть выше Ингрид (~1,84 м)
@@ -273,7 +273,10 @@ export class Eric {
       const p = c.pts[i]!, pr = c.prev[i]!;
       const v = p.clone().sub(pr).mulScalar(0.9);
       pr.copy(p);
-      const want = wt.transformPoint(c.rest[i]!, V());
+      const want = wt.transformPoint(c.rest[i]!, V()), q = i / (c.pts.length - 1);
+      // встречный ветер: на бегу полотно относит назад и чуть вверх, край полощется; верхом — ложится на круп
+      const air = this.act.seat ? 0.42 : Math.max(0.13, Math.min(0.62, this.speed * 0.15)), wave = Math.sin(this.t * 9 - i * 1.3) * 0.03 * Math.min(1, this.speed / 3);
+      if (air > 0.01) want.add(this.fwd.clone().mulScalar(-(air + wave) * Math.pow(q, 1.3))).add(up.clone().mulScalar(air * air * 0.45 * q));
       p.add(v).add(grav).add(want.sub(p).mulScalar(0.1 * (1 - i / (c.pts.length + 2))));
       if (kick) p.add(kick.clone().mulScalar(i / c.pts.length));
     }
@@ -459,7 +462,7 @@ export class Eric {
     const vis = !H.hidden() && this.arc(this.dir, view) < 160;
     if (this.root.enabled !== vis) { this.root.enabled = vis; if (vis) this.resetCloth(); }
     if (!vis) return;
-    holdWeapon(this.held, this.act.wpn, 'sword', this.model, (u) => H.loadGlb(u), H.app);
+    holdWeapon(this.held, this.act.wpn, 'sword', this.model, (u) => H.loadGlb(u), H.app); this.fist(this.act.wpn && !!this.held.e);
     const pos = this.dir.clone().mulScalar(H.R + H.ground(this.dir));
     if (seat) pos.add(this.dir.clone().mulScalar(seat.lift - this.hipH + 0.08)).add(fwd.clone().mulScalar(-seat.back));   // в седле
     if (this.cape && dt > 1 / 60) {
@@ -473,10 +476,26 @@ export class Eric {
     H.orient(this.root, this.dir, 0, this.fwd);
     if (fresh) this.resetCloth();
     this.pose(dt); this.applyBones(); this.cloth(dt);
-    H.tag(key, this.root.getPosition().clone().add(this.dir.clone().mulScalar(2.15)), (say ? `<div style="position:relative;z-index:3;white-space:normal;width:max-content;max-width:250px;margin:0 auto 3px;padding:5px 10px;border-radius:11px;background:rgba(20,13,6,.94);border:1px solid #c9a24a;text-align:center;font:700 13px/1.25 system-ui,sans-serif;color:#ffeec8">${say.replace(/[<>&]/g, '')}</div>` : '') + `<div style="text-align:center;font:800 12px Philosopher,system-ui,sans-serif;color:#ffe2a0;text-shadow:0 1px 3px #000">${name}</div>`);
+    H.tag(key, this.root.getPosition().clone().add(this.dir.clone().mulScalar(2.15)), (say ? `<div data-noi18n="1" style="position:relative;z-index:3;white-space:normal;width:max-content;max-width:250px;margin:0 auto 3px;padding:5px 10px;border-radius:11px;background:rgba(20,13,6,.94);border:1px solid #c9a24a;text-align:center;font:700 13px/1.25 system-ui,sans-serif;color:#ffeec8">${say.replace(/[<>&]/g, '')}</div>` : '') + `<div style="text-align:center;font:800 12px Philosopher,system-ui,sans-serif;color:#ffe2a0;text-shadow:0 1px 3px #000">${name}</div>`);
   }
   /** УЧЁБА 23.12: чему научили люди — привычки тела и выученное движение. */
   puppetLearn(b: Chan | undefined, mv: MoveIn | undefined): void { if (!this.lrn) { if (!b && !mv) return; this.lrn = newLearn(); } const c = b && typeof b === 'object' ? { ...b } : b; if (c) for (const n in LEARN0) if (Number.isFinite(c[n]!)) c[n] = c[n]! - LEARN0[n]!; setLearn(this.lrn, c, mv); }
+  private fingers: { e: pc.Entity; bind: pc.Quat; shut: pc.Quat }[] | null = null; private fisted = false;
+  private fist(on: boolean): void {
+    if (!this.model || (!on && !this.fingers)) return;
+    if (!this.fingers) {   // кисть: пальцы вдоль +Y, ладонь к −X — сгиб вокруг Z кисти
+      this.fingers = []; const hand = this.model.findByName('RightHand') as pc.Entity | null; if (!hand) return;
+      const hi = hand.getRotation().clone().invert();
+      for (const [f, a] of [['Index', 62], ['Middle', 66], ['Ring', 68], ['Pinky', 70], ['Thumb', 0]] as const) for (const n of [1, 2, 3]) {
+        const e = this.model.findByName('RightHand' + f + n) as pc.Entity | null; if (!e || !e.parent) continue;
+        const p = new pc.Quat().mul2(hi, (e.parent as pc.Entity).getRotation()), q = new pc.Quat();
+        if (a) q.setFromAxisAngle(pc.Vec3.BACK, n === 2 ? a + 14 : a); else q.setFromAxisAngle(pc.Vec3.UP, n === 1 ? -35 : -20);
+        this.fingers.push({ e, bind: e.getLocalRotation().clone(), shut: p.clone().invert().mul(q).mul(p).mul(e.getLocalRotation()) });
+      }
+    }
+    if (on === this.fisted) return; this.fisted = on;
+    for (const f of this.fingers) f.e.setLocalRotation(on ? f.shut : f.bind);
+  }
   puppetHide(): void { if (this.root) this.root.enabled = false; }
 
   destroy(): void {

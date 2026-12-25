@@ -121,7 +121,9 @@ export interface MorakHost {
   netPut?(key: string, dir: pc.Vec3, fwd: pc.Vec3, mode: string, speed: number, lift?: number): void;
 }
 /** Олег 14.10: общий монстр глазами ведущего игрока (с сервера). */
-export interface NetMob { d: pc.Vec3; f: pc.Vec3; mo: string; sp: number; lift: number; at: number }
+export interface NetMob { d: pc.Vec3; f: pc.Vec3; mo: string; sp: number; lift: number; at: number; age?: number; vel?: pc.Vec3 | null }   // SYNC-2512: age — сколько точка пролежала на сервере, с; vel — скорость по двум последним точкам (для предсказания)
+/** SYNC-2512: общий зверь глазами applyMobs. max — полные жизни; resp — через сколько секунд после смерти он встаёт на этом устройстве. */
+export interface MobNet { alive(): boolean; hp(): number; max(): number; resp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void }
 /** Плавно подвести направление к присланному; далеко (> 25 м) — сразу. */
 export function netLerp(cur: pc.Vec3, to: pc.Vec3, k: number, R: number): void {
   if (cur.dot(to) < Math.cos(25 / R)) cur.copy(to); else cur.lerp(cur, to, k).normalize();
@@ -138,6 +140,7 @@ export interface MorakPrey { pos(): pc.Vec3; alive(): boolean; hiding(): boolean
 
 type Mode = 'perch' | 'leap' | 'scream' | 'chase' | 'attack' | 'pounce' | 'spit' | 'listen' | 'return' | 'climb' | 'wander' | 'dead';
 const MODES: Mode[] = ['perch', 'leap', 'scream', 'chase', 'attack', 'pounce', 'spit', 'listen', 'return', 'climb', 'wander'];
+const NET_FIGHT = ['chase', 'attack', 'scream', 'leap', 'pounce', 'spit'], OWN_MS = 8000;   // SYNC-2512 (MOB-OWN): как у волков и медведей
 interface Morak {
   dmgMine?: number; dmgBeast?: number;   // Дрон 10.10: кто нанёс больше урона — тому награда и опыт
   lvl: number; max: number; atk: number; crown: number;   // Олег 15.10: свой уровень, жизни, удар, золото
@@ -153,6 +156,7 @@ interface Morak {
   goal: pc.Vec3 | null; waitT: number;
   respawnAt: number; hitAt: number;
   slot: number; near: boolean;
+  mineT?: number;            // SYNC-2512 (MOB-OWN): когда по нему последний раз бил мой лорд или питомец
   foe: 'hero' | 'horse' | 'beast';     // кого бьёт (лошадь — если она его ударила; зверь — если укусил в общей драке)
   bf: BeastFoe | null;
   petAt?: number;            // когда его последний раз била лошадь (Дрон 07.11)
@@ -382,9 +386,9 @@ export class Moraks {
   // Олег 14.10: награда делится поровну на всех, кто бил (n — сколько их)
   private give(m: Morak, n = 1): void { const H = this.host; n = Math.max(1, n); H.toast('☠️ ' + t('k.morak_down', { n: String(H.reward(Math.round(m.crown / n))) }) + (n > 1 ? ' · 👥 ' + n : '')); H.killXp(m.lvl, m.max); }
   /** Морак как общий монстр: сервер правит его жизни и называет убитым (Дрон 10.10 (4)). ago — сколько секунд уже лежит. */
-  net(i: number): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+  net(i: number): MobNet | null {
     const m = this.list.find((x) => x.i === i);
-    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, setHp: (n) => { m.hp = n; },
+    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, max: () => m.max, resp: () => this.host.resp?.(m.tree, MORAK_RESPAWN) ?? MORAK_RESPAWN, setHp: (n) => { m.hp = n; },
       kill: (ago = 0) => { this.set(m, 'dead'); m.hp = 0; m.lift = 0; m.t = ago; m.respawnAt = Date.now() + ((this.host.resp?.(m.tree, MORAK_RESPAWN) ?? MORAK_RESPAWN) - ago) * 1000; }, give: (n) => this.give(m, n) };
   }
   /** Олег 14.10: Морака ведёт другой игрок — повторяем его движения, свой ИИ молчит (бьёт он того, кого ведёт). */
@@ -403,7 +407,7 @@ export class Moraks {
     const H = this.host;
     if (m.evade) { H.floatText(this.pos(m, MORAK_H + 0.6), t('k.evade'), '#cfd8e6', false); return { dmg: 0, kill: false }; }   // Дрон 14.10
     const r = H.dmg(atk, MORAK_DEF);
-    m.hp -= r.dmg; m.hitAt = Date.now(); m.dmgMine = (m.dmgMine ?? 0) + r.dmg;
+    m.hp -= r.dmg; m.hitAt = Date.now(); m.dmgMine = (m.dmgMine ?? 0) + r.dmg; m.mineT = performance.now();   // SYNC-2512 (MOB-OWN)
     if (m.slot >= 0) H.flash?.(this.pool[m.slot]?.holder, r.crit);
     H.floatText(this.pos(m, MORAK_H + 0.6), `${r.dmg}${r.crit ? '!' : ''}`, r.crit ? '#ffd24a' : '#ffffff', r.crit);
     H.hitAt?.(this.pos(m, MORAK_H * 0.55));
@@ -593,6 +597,7 @@ export class Moraks {
       const key = 'm' + m.i;
       let ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
       if (ns && this.arc(ns.d, m.tree) > LEASH + 80) ns = null;   // Олег 15.10: чужой Морак далеко от этого дерева — не наш, не уводим
+      if (ns && !NET_FIGHT.includes(ns.mo) && m.mineT && performance.now() - m.mineT < OWN_MS) ns = null;   // SYNC-2512 (MOB-OWN): я бью — ведущий без боя мой ИИ не перебивает
       if (ns) this.puppet(m, ns, dt);
       else {
         this.think(m, dt, hd, hp, night, safe, crouch);

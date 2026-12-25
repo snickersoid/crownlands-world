@@ -68,4 +68,3 @@ export function eggsGameOpen(): void {
   const w = W(); updWas = w.__ceUpdLater || 0; w.__ceUpdLater = Date.now() + 6 * 3600 * 1000;
 }
 
-export const eggsGameIsOpen = (): boolean => !!box;

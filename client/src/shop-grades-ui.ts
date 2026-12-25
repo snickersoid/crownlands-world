@@ -401,8 +401,6 @@ const ownBase = (kind: string, L: string): string | null => { for (const k of Ob
 const curId = (): string => ownBase(S.kind, S.L) || (SG.sgId(S.kind, S.L, 0) as string);
 /** Грейды типа (bow2 — только B, A). */
 const kGrades = (k: string): string[] => SG.kindGrades(k) as string[];
-/** Подпись грейда: 'D+4' / 'D' / «Без грейда». */
-export const sgTag = (id: string): string => { const q = SG.sgParse(id) as GS | null; return q ? (q.tag || t('sg.L_E')) : ''; };
 /** Название чертежа: «Чертёж улучшения D +4». */
 export const bpName = (L: string, n: number): string => t('sg.bp_name', { L, n: String(n) });
 const bpHave = (key: string): number => Number((sgState().sgGoods as GS).bp?.[key]) || 0;

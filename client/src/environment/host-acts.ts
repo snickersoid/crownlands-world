@@ -58,7 +58,7 @@ export function actPose(s: ActState, rot: Rot, down: { l: number; r: number }, w
 /** Оружие в руке: грузим модель один раз, держим в кости кисти; убрано — прячем. */
 export interface Held { e: pc.Entity | null; loading: boolean }
 export const WPN: Record<'sword' | 'bow', { url: string; hand: string; len: number; euler: [number, number, number]; off: [number, number, number] }> = {
-  sword: { url: 'assets/models/sword_steel.glb', hand: 'RightHand', len: 1.0, euler: [90, 0, 0], off: [0, 0.06, 0.02] },
+  sword: { url: 'assets/models/sword_steel.glb', hand: 'RightHand', len: 1.0, euler: [72, 0, 0], off: [-0.04, 0.215, 0.335] },
   bow: { url: 'assets/models/bow_forest.glb', hand: 'LeftHand', len: 1.25, euler: [0, 90, 0], off: [0, 0.05, 0] },
 };
 export function holdWeapon(h: Held, on: boolean, kind: 'sword' | 'bow', model: pc.Entity | null, load: (u: string) => Promise<pc.ContainerResource | null>, app: pc.AppBase): void {

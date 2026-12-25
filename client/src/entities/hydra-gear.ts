@@ -139,8 +139,6 @@ function lthrTint(ent: pc.Entity, g: number): void {
 export const hydraModelKeys = (list: string[]): ModelKey[] => [...list, ...(list.some((x) => /^lt:(shl|glv):[1-4]:stl$/.test(x)) ? ['lt:boot:1:stl'] : []), ...(list.some((x) => /^lt:(coat|shl|glv):[1-4]:chn$/.test(x)) ? ['lt:boot:1:chn'] : [])].map((x) => (x.startsWith('vg:') ? vgTokModel(x) : x.startsWith('lt:') ? (x.endsWith(':knt') ? 'helm-knight' : x.endsWith(':lth') ? (x.split(':')[1] === 'cap' ? 'helm-lthr' : LTR_KEY[x.split(':')[1] || '']) : x.endsWith(':rlt') ? (x.split(':')[1] === 'cap' ? 'helm-rlt' : RLT_KEY[x.split(':')[1] || '']) : x.endsWith(':chn') ? (x.split(':')[1] === 'cap' ? 'helm-chain' : CHN_KEY[x.split(':')[1] || '']) : x.endsWith(':stl') ? STL_KEY[x.split(':')[1] || ''] : ({ coat: MODEL.breastplate, boot: MODEL.boots, cap: MODEL.crown } as Record<string, ModelKey | undefined>)[x.split(':')[1] || '']) : MODEL[x])).filter((k): k is ModelKey => !!k);
 /** Модель надетого типа: HydraNFT ('breastplate'), Странника ('vg:breastplate:2') или кожаный сет ('lt:coat:2'). */
 const keyOf = (list: string[], ty: string): ModelKey | null => { if (list.includes(ty)) return MODEL[ty] ?? null; const v = list.find((x) => x.startsWith('vg:' + ty + ':')); if (v) return vgTokModel(v); return LT_PIECE[ty] && ltTok(list, LT_PIECE[ty]!) ? MODEL[ty] ?? null : null; };
-/** Есть ли у облика место под наш плащ (нет своего вшитого плаща). */
-export const hydraCloakFits = (look: string): boolean => !!FIT[look]?.cl;
 
 function put(models: ModelStore, model: pc.Entity, skin: pc.Skin, key: ModelKey, node: string, name: string, bone: string, f: F, mirror: boolean, g = 0, mg = 0): void {
   const b = model.findByName(bone);

@@ -12,7 +12,7 @@ import { Q_LEVEL } from './quality';
 import { t } from '../i18n';
 import { mobName } from '../mob-name';   // MOB-NAME
 import { mobCrown } from '../mob-reward';
-import { netLerp, netFwd, type MorakHost, type NetMob } from './moraks';
+import { netLerp, netFwd, type MorakHost, type NetMob, type MobNet } from './moraks';
 
 const EAGLE_URL = 'assets/models/planet_eagle.glb';
 const EAGLE_SC = 0.56;                     // модель 1.7 → стоя ~0.95 м (человек ~1.9)
@@ -47,6 +47,7 @@ const CHASE_R = 45, CHASE_V = 17, CHASE_T = 12, CATCH_R = 1.3;
 type Mode = 'soar' | 'stalk' | 'dive' | 'strike' | 'hover' | 'latch' | 'climb' | 'return' | 'roost' | 'dead' | 'chase';
 const MODES: Mode[] = ['soar', 'stalk', 'dive', 'strike', 'hover', 'latch', 'climb', 'return', 'roost'];
 const FIGHT: Mode[] = ['stalk', 'dive', 'strike', 'hover', 'latch', 'climb'];
+const OWN_MS = 8000;   // SYNC-2512 (MOB-OWN)
 
 /** Вершина горы: направление и высота над шаром. */
 export interface EagleNest { dir: pc.Vec3; top: number }
@@ -59,7 +60,7 @@ export interface EagleHost extends MorakHost {
 interface Eagle {
   i: number; nest: EagleNest; t1: pc.Vec3; t2: pc.Vec3; ph: number; rad: number; lvl: number; max: number;
   dir: pc.Vec3; alt: number; fwd: pc.Vec3; vy: number; mode: Mode; t: number; hp: number; slot: number;
-  dur: number; atkN: number; calm: number; respawnAt: number; horse: boolean; petAt?: number; hitT: number; flinch: number; bank: number;
+  dur: number; atkN: number; calm: number; respawnAt: number; horse: boolean; petAt?: number; mineT?: number; hitT: number; flinch: number; bank: number;
 }
 interface Slot { holder: pc.Entity; pivot: pc.Entity; rig: EagleRig; owner: number }
 
@@ -82,7 +83,6 @@ export class Eagles {
     for (const m of this.near) if (m.mode !== 'dead' && m.mode !== 'roost') best = Math.min(best, this.pos(m).distance(p));
     return best <= r ? best : -1;
   }
-  chasing(): boolean { return this.near.some((m) => m.mode === 'chase'); }
   /** Олег 22.10: гнёзда орлов (вершины гор) — значки на карте. */
   nests(): pc.Vec3[] { return this.list.map((m) => m.nest.dir); }
 
@@ -189,9 +189,9 @@ export class Eagles {
     H.toast(`🦅 ${t('k.eagle')} +${H.reward(Math.round(mobCrown(m.lvl) / n))} 🪙${n > 1 ? ' · 👥 ' + n : ''}`);
     H.killXp(m.lvl, m.max);
   }
-  net(i: number): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+  net(i: number): MobNet | null {
     const m = this.list[i];
-    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, setHp: (n) => { m.hp = n; },
+    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, max: () => m.max, resp: () => this.host.resp?.(m.nest.dir, RESPAWN) ?? RESPAWN, setHp: (n) => { m.hp = n; },
       kill: (ago = 0) => { this.die(m); m.t = ago; m.respawnAt = Date.now() + ((this.host.resp?.(m.nest.dir, RESPAWN) ?? RESPAWN) - ago) * 1000; }, give: (n) => this.give(m, n) };
   }
   private die(m: Eagle): void { this.set(m, 'dead'); m.hp = 0; m.horse = false; m.respawnAt = Date.now() + (this.host.resp?.(m.nest.dir, RESPAWN) ?? RESPAWN) * 1000; }
@@ -207,7 +207,7 @@ export class Eagles {
   }
   private takeHit(m: Eagle, atk: number, horse = false): { dmg: number; kill: boolean } {
     const H = this.host, r = H.dmg(atk, defOf(m.lvl));
-    m.hp -= r.dmg;
+    m.hp -= r.dmg; m.mineT = performance.now();   // SYNC-2512 (MOB-OWN)
     if (m.slot >= 0) H.flash?.(this.pool[m.slot]?.holder, r.crit);
     const p = this.pos(m);
     H.floatText(p.clone().add(m.dir.clone().mulScalar(1.1)), `${r.dmg}${r.crit ? '!' : ''}`, r.crit ? '#ffd24a' : '#ffffff', r.crit);
@@ -308,7 +308,9 @@ export class Eagles {
       if (this.scanT <= 0) { this.scanT = 0.5; this.scan(sc); }
       const safe = H.heroSafe(), map = H.mapMode(), night = H.isNight(), T = Date.now() / 1000;
       for (const m of this.near) {
-        const key = 'e' + m.i, ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        const key = 'e' + m.i;
+        let ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        if (ns && !FIGHT.includes(ns.mo as Mode) && m.mineT && performance.now() - m.mineT < OWN_MS) ns = null;   // SYNC-2512 (MOB-OWN)
         if (ns) this.puppet(m, ns, dt);
         else {
           if (bp && !night && m.slot >= 0 && (m.mode === 'soar' || m.mode === 'return' || m.mode === 'stalk') && this.pos(m).distance(bp) < CHASE_R) this.set(m, 'chase');

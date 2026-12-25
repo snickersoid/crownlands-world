@@ -9,7 +9,7 @@ import { Q_LEVEL } from './quality';
 import { t } from '../i18n';
 import { mobName } from '../mob-name';   // MOB-NAME
 import { mobCrown } from '../mob-reward';
-import { netLerp, netFwd, type MorakHost, type NetMob, type MobTrick } from './moraks';
+import { netLerp, netFwd, type MorakHost, type NetMob, type MobNet, type MobTrick } from './moraks';
 
 const LUMIN_URL = 'assets/models/planet_lumin.glb';
 const LUMIN_SC = 1.9, LUMIN_H = 3.2;       // модель 1.7 → ~3.2
@@ -34,8 +34,9 @@ const POOL = [2, 3, 4, 6][Q_LEVEL] ?? 3;
 
 type Mode = 'hidden' | 'wander' | 'scream' | 'chase' | 'attack' | 'grab' | 'return' | 'dead';
 const MODES: Mode[] = ['hidden', 'wander', 'scream', 'chase', 'attack', 'grab', 'return'];
+const NET_FIGHT = ['chase', 'attack', 'scream', 'grab'], OWN_MS = 8000;   // SYNC-2512 (MOB-OWN)
 interface Lumin { i: number; mine: pc.Vec3; dir: pc.Vec3; fwd: pc.Vec3; mode: Mode; t: number; hp: number; speed: number; slot: number; goal: pc.Vec3 | null; waitT: number; swingT: number; hitDone: boolean; calm: number; respawnAt: number; emerge: number; crawl?: boolean; gaitT?: number; style?: number;
-  flinch?: number; stun?: number; poise?: number; evade?: boolean;
+  flinch?: number; stun?: number; poise?: number; evade?: boolean; mineT?: number;
   lvl: number; max: number; atk: number; crown: number; grabbed?: boolean; held?: boolean; land?: pc.Vec3; last?: pc.Vec3; fxN?: number }   // Олег 15.10: уровень и статы; захват в этом бою был / лорд в лапах / куда бросит   // Олег 13.10: отшатнулся от удара / ошеломлён серией ударов
 interface Bone { e: pc.Entity; bind: pc.Quat; pw: pc.Quat; pwi: pc.Quat }
 interface Slot { holder: pc.Entity; bones: Map<string, Bone>; owner: number; ph: number; open: number; spread: number; atk: number; crawl: number; tw: number; twT: number; twG: number; snT?: number; sn?: number }   // sn — с, сколько ещё скалится; snT — до следующего оскала
@@ -138,7 +139,7 @@ export class Lumins {
     const H = this.host;
     if (m.evade) { H.floatText(this.pos(m, LUMIN_H + 0.6), t('k.evade'), '#cfd8e6', false); return { dmg: 0, kill: false }; }   // Дрон 14.10
     const r = H.dmg(atk, LUMIN_DEF);
-    m.hp -= r.dmg;
+    m.hp -= r.dmg; m.mineT = performance.now();   // SYNC-2512 (MOB-OWN)
     if (m.slot >= 0) H.flash?.(this.pool[m.slot]?.holder, r.crit);   // Олег 14.10: вспышка от удара
     H.floatText(this.pos(m, LUMIN_H + 0.6), `${r.dmg}${r.crit ? '!' : ''}`, r.crit ? '#ffd24a' : '#ffffff', r.crit);
     H.hitAt?.(this.pos(m, LUMIN_H * 0.55), 'glow');
@@ -169,9 +170,9 @@ export class Lumins {
     H.killXp(m.lvl, m.max);
   }
   /** Люмин как общий монстр (Олег 14.10): сервер правит жизни и называет убитым. ago — сколько секунд уже лежит. */
-  net(i: number): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+  net(i: number): MobNet | null {
     const m = this.list[i];
-    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, setHp: (n) => { m.hp = n; },
+    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, max: () => m.max, resp: () => this.host.resp?.(m.mine, LUMIN_RESPAWN) ?? LUMIN_RESPAWN, setHp: (n) => { m.hp = n; },
       kill: (ago = 0) => { this.set(m, 'dead'); m.hp = 0; m.t = ago; m.respawnAt = Date.now() + ((this.host.resp?.(m.mine, LUMIN_RESPAWN) ?? LUMIN_RESPAWN) - ago) * 1000; }, give: (n) => this.give(m, n) };
   }
   /** Люмина ведёт другой игрок — повторяем его движения. */
@@ -336,7 +337,9 @@ export class Lumins {
       const night = H.isNight(), safe = H.heroSafe(), map = H.mapMode(), high = H.ground(hd) > HERO_HIGH;
       for (const m of this.near) {
         // Олег 14.10: общий монстр — в бою его ведёт один игрок, остальные видят его там же
-        const key = 'l' + m.i, ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        const key = 'l' + m.i;
+        let ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        if (ns && !NET_FIGHT.includes(ns.mo) && m.mineT && performance.now() - m.mineT < OWN_MS) ns = null;   // SYNC-2512 (MOB-OWN)
         if (ns) { if (m.held) { m.held = false; m.last = undefined; H.holdHero?.(null); } this.puppet(m, ns, dt); }
         else {
           this.think(m, dt, hd, hp, night, safe || high);

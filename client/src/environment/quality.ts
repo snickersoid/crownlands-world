@@ -32,13 +32,6 @@ export const QUALITY: Record<QualityLevel, QualityCfg> = {
 };
 
 const IS_STAGE_Q = ((import.meta as unknown as { env?: { VITE_MP_PATH?: string } }).env?.VITE_MP_PATH) === '/lands-mp/';
-/** Большой iPad (Pro 11/12.9/13, M-чип): iPadOS притворяется Mac'ом, короткая сторона экрана ≥ 820. */
-export function isBigIPad(): boolean {
-  try {
-    const ipad = /iPad/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
-    return ipad && Math.min(screen.width, screen.height) >= 820;
-  } catch { return false; }
-}
 /** «Ультра» доступна только на стейдже (тест). */
 export const ULTRA_OK = IS_STAGE_Q && ultraAllowed();   // Claude 31.10 perf: Ультра только на ПК (iPad Pro грелся и терял контекст)
 
