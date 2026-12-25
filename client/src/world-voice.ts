@@ -1,7 +1,7 @@
 // Claude 31.10: голосовой чат мира, прототип «рация» (удерживай и говори). Клиент LiveKit (SFU), грузится только при первом нажатии.
 // Токен выдаёт сервер (wchat.mjs, op vtoken) после проверки подписи Telegram. Тот же бан/мьют, что и в текстовом чате.
 // Режим «рядом»: громкость каждого собеседника по расстоянию (setProximity), подписку по зонам ведёт сервер (этап 2 плана).
-import type { Room, RemoteParticipant } from 'livekit-client';
+import type { Room } from 'livekit-client';
 
 export interface VoiceApi { token: () => Promise<{ url: string; room: string; token: string; canSpeak: boolean } | null> }
 type LK = typeof import('livekit-client');
@@ -57,11 +57,6 @@ async function talk(on: boolean): Promise<void> {
   paint();
 }
 
-/** Громкость по расстоянию: others — [{id, d}] (d в метрах мира), радиус слышимости R. Вызывать раз в секунду из цикла мира. */
-export function setProximity(others: { id: string; d: number }[], R = 60): void {
-  if (!room) return;
-  for (const o of others) { const p = room.remoteParticipants.get(o.id) as RemoteParticipant | undefined; if (p) p.setVolume(Math.max(0, Math.min(1, 1 - o.d / R))); }
-}
 
 export function mountPtt(host: HTMLElement, a: VoiceApi): void {
   api = a;

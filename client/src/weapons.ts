@@ -1,19 +1,10 @@
 import { ceOnPt } from './crown-econ';   // CE-PEG
 import type { ModelKey } from './assets/models';
-import { SPECIAL } from './systems/upgrades';
 import { t } from './i18n';
 import * as SG from './shop-grades';
 import { craftSt } from './craft';   // HY-CRF 19.11   // SG-CORE 09.11: каталог грейдов (копия mp-server/shop-grades.mjs)
 
 
-/**
- * Каталог оружия для «Оружейной» (магазин-витрина).
- * Это реальные оружейные модели, уже загруженные в игру (см. assets/models.ts),
- * которые можно предлагать игрокам как товар в слот оружия.
- * ЦЕНЫ НАМЕРЕННО НЕ ЗАДАНЫ — витрина для согласования ассортимента.
- */
-/** Оружие со своей текстурой (Meshy): ТОП-«золото» его НЕ перекрашивает — остаётся только свечение. */
-export const OWN_LOOK_WEAPONS = new Set<ModelKey>(['bow-eldritch']);
 
 export interface WeaponDef {
   id: string;
@@ -30,17 +21,6 @@ export interface WeaponDef {
   hy?: boolean;             // hydra 30.10: вещь HydraNFT: только из кошелька, в Оружейной не продаётся
 }
 
-/**
- * Формат ценника для карточек магазина.
- * ≥1 млн → «10 млн»; меньше → «10 000» (за игру для скилов).
- */
-export function priceLabel(price: number): string {
-  if (price >= 1_000_000) {
-    const m = price / 1_000_000;
-    return t('w.priceMln', { n: Number.isInteger(m) ? m : m.toFixed(1) });
-  }
-  return price.toLocaleString('ru-RU');
-}
 
 export const WEAPONS: WeaponDef[] = [
   {
@@ -205,53 +185,6 @@ export const WEAPONS: WeaponDef[] = [
   },
 ];
 
-/** Оружие, «родное» для героя (по классу). */
-export function weaponForHero(heroId: string): WeaponDef | undefined {
-  return WEAPONS.find((w) => w.classId === heroId);
-}
-
-/**
- * Скилы как товар для «Оружейной».
- * Каталог строится из классовых спец-прокачек (systems/upgrades.ts SPECIAL) —
- * тех самых способностей, что выпадают при лвл-апе. Здесь они выставлены
- * витриной по классам (цены/покупка — следующий этап, как и у оружия).
- */
-export interface SkillDef {
-  id: string;
-  name: string;
-  icon: string;
-  classId: string;
-  className: string;
-  blurb: string;
-  price?: number;          // цена в Gold за скил на ОДНУ игру
-}
-
-/** Цена скила: разовая покупка на одну игру. */
-export const SKILL_PRICE = 10_000;
-
-const CLASS_NAMES: Record<string, string> = {
-  knight: t('w.cls-knight'),
-  paladin: t('w.cls-barbarian'),
-  archer: t('w.cls-archer'),
-  mage: t('w.cls-mage'),
-};
-
-export const SKILLS: SkillDef[] = Object.entries(SPECIAL).flatMap(([classId, ups]) =>
-  ups.map((u) => ({
-    id: u.id,
-    name: u.title,
-    icon: u.icon,
-    classId,
-    className: CLASS_NAMES[classId] ?? classId,
-    blurb: u.description,
-    price: SKILL_PRICE,
-  })),
-);
-
-/** Скилы, «родные» для героя (по классу). */
-export function skillsForHero(heroId: string): SkillDef[] {
-  return SKILLS.filter((s) => s.classId === heroId);
-}
 
 /**
  * Скины (косметика) как товар для «Оружейной».
@@ -372,10 +305,6 @@ export const SKINS: SkinDef[] = [
   },
 ];
 
-/** Скины, «родные» для героя (по классу). */
-export function skinsForHero(heroId: string): SkinDef[] {
-  return SKINS.filter((s) => s.classId === heroId);
-}
 
 /**
  * Броня (доспехи) как товар для «Оружейной».
@@ -579,10 +508,6 @@ if (IS_STAGE_W) {
   }
 }
 
-/** Броня, «родная» для героя (по классу). */
-export function armorsForHero(heroId: string): ArmorDef[] {
-  return ARMORS.filter((a) => a.classId === heroId || a.anyClass);
-}
 
 /**
  * Дрон 05.10 (стейдж): облики питомца (ишака) Открытого мира — раздел «Питомец» оружейной.
@@ -629,7 +554,6 @@ export const KING_PACK_ITEMS = new Set<string>(['room-king', 'petskin-king', 'sk
 // Цена = доля пака в GRAM x 1000 CROWN за GRAM x 1,5. Доля = GRAM пака / число строк его состава (Всадник 12/3 = 4, Основатель 40/6 = 6,67, Король 120/9 = 13,33 GRAM).
 // Значения в центах CROWN (1 = 0,01 CROWN): 6000 / 10000 / 20000 CROWN. Реликты не продаются. Работает только в режиме CROWN (game.ts packShopOn).
 export const PACK_SHOP_C: Record<string, number> = { 'petskin-stallion': 2400000, 'skin-rider': 2400000, 'petskin-royal': 8000000, 'skin-warrior': 8000000, 'petskin-king': 24000000, 'skin-king': 24000000, 'room-king': 24000000 };   // SG-CORE 09.11 (DESIGN §5): 2× цены всего пака, GRAM × 100 000
-export const packShopPrice = (id: string): number | undefined => PACK_SHOP_C[id];
 /** Куплено в магазине за CROWN (surv:kw-bought): такое не снимается и не закрыто «только для пака». */
 export const kwBoughtHas = (id: string): boolean => { try { const b = JSON.parse(localStorage.getItem('surv:kw-bought') || '[]'); return Array.isArray(b) && b.includes(id); } catch { return false; } };
 export function hasKingPack(): boolean {
@@ -929,18 +853,6 @@ export const sgEquipNow = (): { w: string | null; b: string | null; skin: string
 /** Активные сеты: { active, buff, list } (SG.setOf). opt.isle / opt.mode 'br' — сеты выключены. HydraNFT — с кошелька (hydraCounts). */
 export function activeSets(opt: { isle?: boolean; mode?: string } = {}): ReturnType<typeof SG.setOf> {
   return SG.setOf(sgEquipNow(), hydraCounts(), opt);
-}
-/** Характеристики надетого оружия «для вашего героя»: atk облика, уровень вещи, зелье; с бафом активного сета. null — оружия нет. */
-export function equippedWeaponStats(o: { atk?: number; lvl?: number; potion?: number; isle?: boolean; mode?: string } = {}): ReturnType<typeof SG.gradeStats> {
-  const id = equippedGradeId('w'); if (!id) return null;
-  const set = o.mode === 'br' || o.isle ? null : activeSets(o).buff;
-  return SG.gradeStats(id, { ...o, set });
-}
-/** Характеристики надетого щита (с бафом сета: защита). */
-export function equippedShieldStats(o: { isle?: boolean; mode?: string } = {}): ReturnType<typeof SG.gradeStats> {
-  const id = equippedGradeId('b'); if (!id) return null;
-  const set = o.mode === 'br' || o.isle ? null : activeSets(o).buff;
-  return SG.gradeStats(id, { set });
 }
 /** Название вещи по ключам sg.*: «Лук C7 · Редкий». */
 export const gradeName = (id: string): string => { const g = SG.sgParse(id) as unknown as { kind: string; L: string; tag: string } | null; return g ? t('sg.name', { kind: t(SG.kindKey(g.kind)), g: g.tag, tier: t(SG.letterKey(g.L)) }).replace(/\s{2,}/g, ' ') : id; };   // ENCH 10.11: «Лук D+4 · Добротный», «Лук · Без грейда»

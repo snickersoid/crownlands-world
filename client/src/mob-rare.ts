@@ -13,8 +13,6 @@ export const rareTier = (seed: number): number => {
   h ^= h >>> 15; h = Math.imul(h, 0x297a2d39); h ^= h >>> 13;
   return tierOf((h >>> 0) / 4294967296);
 };
-/** Редкость для зверя без общего сида (медведи — у каждого игрока свои). */
-export const rareRoll = (): number => tierOf(Math.random());
 const NAMES: Record<'ru' | 'en', string[]> = {
   ru: ['', '★ Редкий', '★★ Эпический', '★★★ Легендарный'],
   en: ['', '★ Rare', '★★ Epic', '★★★ Legendary'],

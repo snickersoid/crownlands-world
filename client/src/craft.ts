@@ -3,7 +3,7 @@
 import type { CraftItem, CraftKind } from './kingdom-world';
 
 export interface CraftWorld { craftInfo(k: CraftKind): CraftItem[]; craftMake(k: CraftKind, id: string, q?: number): string; craftStart(k: CraftKind, id: string, q: number, done: (m: string) => void): string;
-  craftScrapList(k: CraftKind): CraftScrap[]; craftScrap(k: CraftKind, u: string): string; craftScrapAll(k: CraftKind): string; craftMetalTxt(): string; craftStats?(rid: string): string[] }   // CRF-DESC 25.11: что даёт вещь и куда   // UO-SMITH 19.11: переплавка/разбор, бонусы сорта металла
+  craftScrapList(k: CraftKind): CraftScrap[]; craftScrap(k: CraftKind, u: string): string; craftScrapAll(k: CraftKind): string; craftStats?(rid: string): string[] }   // CRF-DESC 25.11: что даёт вещь и куда   // UO-SMITH 19.11: переплавка/разбор, бонусы сорта металла
 /** UO-SMITH 19.11: вещь из сумки, которую можно переплавить (Кузница) или разобрать (Мастерская, Кожевня); back — что вернётся. */
 /** SMELT-DUR 17.12 (Дрон ← Lidiya: «в переплавке непонятно, какая кирка сломанная»): прочность на плитке переплавки. */
 const scrDur = (d: number): string => d < 0 ? '' : d <= 0 ? '<div class="g" style="background:rgba(224,80,58,.25);color:#ff8a7a">💔 сломана</div>' : `<div class="g" style="background:rgba(0,0,0,.25);color:${d > 50 ? '#8fe08a' : d > 25 ? '#ffd166' : '#ff8a7a'}">прочность ${d}%</div>`;
@@ -25,7 +25,6 @@ const LTH_DEL = /^(lth_(cap|coat|glv|boot)_[1-4]|armor-arch-leather|armor-arch-r
 const FORGE_DEL = /^(dagger|sword|axe|sword2h|axe2h|steelsword|shield|hy-(scepter|amulet|ring|seal|aura|shield|breastplate|boots|crown|cloak|tome)|armor-knight-plate|plate_(iron|steel|silver))(_t[1-4])?$/;
 let forgeGone: string[] = [];
 export const craftForgeGone = (): string[] => { const a = forgeGone; forgeGone = []; return a; };   // FORGE-DEL: оружие из крафта, ушедшее из владения
-export const CRAFT_EX_PER_SK = 0.25;   // шанс эксклюзива, % = навык × 0.25 (1% навыка → 0.25%, 100% → 25%)
 export const CRAFT_TIER_CAP = [2500, 5000, 7500, 10000];   // потолок навыка (сотые %) для ресурса I…IV сорта
 export const CRAFT_GAIN_MAX = 10;                          // не больше +0.1% за один удачный крафт
 export const CRAFT_SK_NAME: Record<CraftKind, [string, string, string]> = {   // [навык, иконка, мастерская]
@@ -221,15 +220,6 @@ export function craftRoll(k: CraftKind, t: number, out: { it?: string; res?: str
 // (≈ 25 тыс. ударов до 50% кожи, ≈ 38 тыс. до 60% тяжёлых: 3–4 и 5–6 недель при ~1000 ударов в сутки). Сохраняется не чаще раза в 5 с.
 export const CRAFT_WEAR_NAME: Record<'l' | 'h', string> = { l: 'Ношение кожи', h: 'Ношение тяжёлых доспехов' };
 export const craftWearSk = (c: 'l' | 'h'): number => craftSt().ww?.[c] || 0;
-let wwT: ReturnType<typeof setTimeout> | null = null;
-export function craftWearHit(c: 'l' | 'h', n = 1): void {   // SKXP-KILL 10.12 (Дрон): n — сколько прежних «ударов» засчитать за одно убийство
-  const s = craftSt(), w = (s.ww ??= { l: 0, h: 0 });
-  let v = w[c] || 0;
-  if (v >= 10000) return;
-  for (let i = 0; i < Math.min(30, Math.max(1, Math.floor(n))) && v < 10000; i++) v = Math.min(10000, v + 0.54 * Math.exp(-0.035 * v / 100));
-  w[c] = v;
-  if (!wwT) wwT = setTimeout(() => { wwT = null; craftSave(); }, 5000);
-}
 // WPN-PCT 18.11 (Дрон: «сейчас у всех оружие из железа и досок, носить может любой; новое оружие — с 25%, 50%, 75% прокачки»):
 // порог ношения только у оружия, которое игрок впервые получил крафтом; то, что уже было (стартовое, паки, реликты), носится как раньше.
 export function craftGateAdd(id: string): void { const s = craftSt(); if (!(s.g ??= []).includes(id)) { s.g.push(id); craftSave(); } }

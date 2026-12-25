@@ -1346,11 +1346,6 @@ export class KagunWild {
       hidesAt: this.actC.filter((c) => c.hide).sort((a, b) => this.arc(a.hide!, hd) - this.arc(b.hide!, hd)).slice(0, 3).map((c) => [c.hide!.x, c.hide!.y, c.hide!.z]),
       apexAt: this.actT.filter((tr) => tr.apex).sort((a, b) => this.arc(a.apex!.dir, hd) - this.arc(b.apex!.dir, hd)).slice(0, 4).map((tr) => ({ sp: tr.apex!.sp, lvl: tr.apex!.lvl, mode: tr.apex!.mode, hp: Math.round(tr.apex!.hp), max: tr.apex!.max, d: Math.round(this.arc(tr.apex!.dir, hd)), c: [tr.apex!.dir.x, tr.apex!.dir.y, tr.apex!.dir.z], lair: [tr.c.x, tr.c.y, tr.c.z] })) };
   }
-  /** Для робота: поставить точку следа зверя ts секунд назад. */
-  trackPoint(sp: string, ago: number): number[] | null {
-    const tr = this.actT.find((x) => x.apex && x.apex.sp === sp); if (!tr) return null;
-    const p = this.pathAt(tr.apex!, now() - ago); return [p.x, p.y, p.z];
-  }
   destroy(): void {
     this.destroyed = true;
     for (const tr of this.actT) this.unloadTerr(tr);

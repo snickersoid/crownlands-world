@@ -35,13 +35,6 @@ export const IS_TOUCH_DEV: boolean = (() => {
   } catch { return false; }
 })();
 
-/** Слабое устройство: мало памяти или ядер (deviceMemory есть не везде — Safari его не отдаёт, там срабатывает Apple). */
-export function isWeakDevice(): boolean {
-  try {
-    const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
-    return (mem !== undefined && mem <= 4) || (navigator.hardwareConcurrency || 8) <= 4;
-  } catch { return false; }
-}
 
 /** Флагманский телефон: 8+ ГБ памяти (Chrome выше 8 не отдаёт) и 8+ ядер. */
 function isFlagship(): boolean {
@@ -311,14 +304,10 @@ export function loadPrefs(): Prefs {
       }
     } catch { /* */ }
     savePrefs(p);
-    firstRun = true;
   }
   cached = p;
   return p;
 }
-let firstRun = false;
-/** Игрок впервые видит новые настройки на этом устройстве (для одной подсказки). */
-export function isFirstRun(): boolean { loadPrefs(); return firstRun; }
 
 export function savePrefs(p: Prefs): void {
   cached = p;
@@ -378,11 +367,15 @@ export interface Eff {
   crowdLite: boolean;
 }
 const VIEW_K = { near: 0.65, norm: 1, far: 1.4 };
+// CAP60 25.12: 60 к/с в «Авто» — только мощным телефонам/планшетам (ступень с fps 60, понижения учтены). Остальные ступени APL-Q не включаются (PERF_BACK).
+export function auto60(): boolean {
+  try { const s = loadPrefs(); return s.p === 'auto' && s.fps === undefined && localStorage.getItem('kw_auto_lvl') === null && aplCfg()?.fps === 60; } catch { return false; }
+}
 export function eff(): Eff {
   const s = loadPrefs(), a = aplActive();   // APL-Q: в «Авто» на iPhone/iPad темп и дальность — по ступени (выбор игрока главнее)
   return {
     level: presetLevel(s.p),
-    fps: s.fps ?? (a ? a.fps : IS_TOUCH_DEV || IS_APPLE_DEV ? 30 : 60),
+    fps: s.fps ?? (a ? a.fps : auto60() ? 60 : IS_TOUCH_DEV || IS_APPLE_DEV ? 30 : 60),
     shadows: s.sh === undefined ? null : s.sh,
     viewK: VIEW_K[s.view ?? 'norm'] * (s.view === undefined && a ? a.viewK : 1),
     fx: s.fx ?? true,
@@ -460,8 +453,7 @@ class Gov {
   private paceFails = 0;
   /** Замер окна ~4 с (из autoQuality). dprAtMin — плотность уже на нижней границе; busy — бой. */
   paceFeed(fps: number, dprAtMin: boolean, busy: boolean): void {
-    const a = aplActive();
-    if (!a || a.fps !== 60 || loadPrefs().fps !== undefined) { this.pace = 0; return; }
+    if (!auto60()) { this.pace = 0; return; }
     const cur = this.pace || 60;
     if (cur === 60) {
       this.paceLow = fps < 40 ? this.paceLow + 2 : fps < 52 && dprAtMin ? this.paceLow + 1 : 0;

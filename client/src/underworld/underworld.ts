@@ -51,7 +51,6 @@ export function openUnderworld(o: UnderOpts): void {
     o.onExit();
   }
 }
-export function underworldOpen(): boolean { return !!open; }
 
 class Underworld {
   private o: UnderOpts;

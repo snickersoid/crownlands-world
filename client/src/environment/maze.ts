@@ -78,8 +78,6 @@ const pxy = (P: Plane, d: pc.Vec3): [number, number] => [d.dot(P.E) * R_PLANET, 
 const pat = (P: Plane, x: number, y: number): pc.Vec3 => P.O.clone().add(P.E.clone().mulScalar(x / R_PLANET)).add(P.N.clone().mulScalar(y / R_PLANET)).normalize();
 const nearCape = (d: pc.Vec3): boolean => d.dot(CAPE.O) > CAPE_COS;
 const nearMz = (d: pc.Vec3): boolean => d.dot(MZ.O) > MZ_COS;
-/** Локальные координаты точки на мысу (м от O по E и N). */
-export function mazeXY(d: pc.Vec3): [number, number] { return pxy(CAPE, d); }
 /** Земли мокриц на мысу Могильника (севернее бывшей стены): pad — запас. Суша/Могильник проверяет вызывающий. */
 export function mazeRegion(d: pc.Vec3, pad = 0): boolean { return MAZE_ON && nearCape(d) && pxy(CAPE, d)[1] > CAPE_Y - pad; }
 

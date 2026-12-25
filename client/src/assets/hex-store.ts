@@ -105,13 +105,8 @@ export const HEX_ITEMS: HexItem[] = [
 ];
 
 const BY_KEY = new Map<string, HexItem>(HEX_ITEMS.map((it) => [it.key, it]));
-export const HEX_KEYS: string[] = HEX_ITEMS.map((it) => it.key);
 
 export function hexItem(key: string): HexItem | undefined { return BY_KEY.get(key); }
-export function hexUrl(key: string): string | null {
-  const it = BY_KEY.get(key);
-  return it ? `assets/hexagon/${it.cat}/${it.file}.gltf` : null;
-}
 /** Масштаб по умолчанию: тайлы 1:1 (гекс 2 м = клетка сетки), остальное чуть крупнее. */
 export function hexScale(key: string): number {
   const it = BY_KEY.get(key);

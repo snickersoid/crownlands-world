@@ -111,15 +111,6 @@ function horseName(s: string): string {
     .replace(/Donkey/g, 'Stallion').replace(/donkey/g, 'stallion');
 }
 
-/** Register a key-major fragment `{ key: { en, ru, ... } }` (all languages) — keeps working for extra namespaces. */
-export function register(fragment: Record<string, Record<string, string>>): void {
-  const l = currentLang();
-  for (const k in fragment) {
-    const e = fragment[k];
-    const v = e?.[l] ?? e?.en;
-    if (v != null) STRINGS[k] = v; else delete STRINGS[k];
-  }
-}
 
 /** Таблица перевода по русской строке для текущего языка: nl — «Новые Земли» (nl-i18n.ts), rh — памятка ресурсов (res-help.ts). */
 export function i18nTable(name: 'nl' | 'rh'): Readonly<Table> { return TABLES[name]; }

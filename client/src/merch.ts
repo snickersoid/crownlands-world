@@ -199,15 +199,7 @@ async function poll(force = false): Promise<void> {
   lastPoll = Date.now(); polling = true;
   try {
     const h = w.merchHero();
-    let mk = -1; try { mk = Math.floor(Number((JSON.parse(localStorage.getItem('surv:kw-mob-kills') || '{}') || {}).n)); } catch { /* */ }   // MERCH-ALL: счётчик убитых монстров
-    let dz: Record<string, unknown> = {}; try { const o = JSON.parse(localStorage.getItem('surv:kw-sg-drop') || '{}'); if (o && typeof o === 'object') dz = o; if (!dz.dv) { dz.dv = Math.random().toString(36).slice(2, 10); localStorage.setItem('surv:kw-sg-drop', JSON.stringify(dz)); } } catch { /* */ }   // DROP2 11.11: убийства по зонам
-    void mk; void dz;   // ITEMS-2011 20.11 (Дрон: «убери из игры заточки»): убийства для выпадения свитков заточки серверу больше не шлём
-    const r = await act({ op: 'merch_view', busy: h.busy || !h.ok ? 1 : 0, hd: h.ok ? headings(w, h.d) : 0, cp: 1 });   // CORPSE-SCR 11.11: cp — свиток кладём в тело
-    if (r?.drop && (false as boolean)) {   // ITEMS-2011: свитков нет. Было: свиток заточки выпал из монстра — CORPSE-SCR 11.11: в тело, поднять (лорд или лошадь); тела нет — сразу в сумку
-      const inBody = w.sgScrollToBody(Number(r.drop) || 0);
-      if (!inBody) void bpPick(Number(r.drop) || 0);
-      C?.toast('📜 ' + t(inBody ? 'sg.mr_drop_body' : 'sg.mr_drop', { n: String(r.drop) }), true);
-    }
+    await act({ op: 'merch_view', busy: h.busy || !h.ok ? 1 : 0, hd: h.ok ? headings(w, h.d) : 0, cp: 1 });   // CORPSE-SCR 11.11: cp — свиток кладём в тело
   } catch { /* нет связи */ } finally { polling = false; }
 }
 function tick(): void {

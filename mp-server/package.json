@@ -3,6 +3,6 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
-  "dependencies": { "ws": "^8.18.0" },
+  "dependencies": {},
   "scripts": { "start": "node server.mjs" }
 }

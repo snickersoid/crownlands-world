@@ -392,8 +392,6 @@ export class Oxen {
     f.sub(d.clone().mulScalar(f.dot(d)));
     return f.lengthSq() > 1e-8 ? f.normalize() : v;
   }
-  /** Свой вол прямо сейчас лежит (ночью в загоне). */
-  ownLying(): boolean { const o = this.own; return !!o && (this.ownV.get(o.i)?.S.lie ?? 0) > 0.5; }
   /** OX-TAP 02.12 (Дрон): тап по своему волу — низ и верх корпуса на экране; null — палец мимо (или вол не нарисован). */
   ownPick(sx: number, sy: number, cam: pc.CameraComponent): OwnOx | null {
     let best: OwnOx | null = null, bd = Infinity;

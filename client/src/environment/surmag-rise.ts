@@ -175,8 +175,6 @@ export class SurmagRise {
   constructor(private host: RiseHost) {}
 
   active(): boolean { return this.t !== -1 || this.stay > 0 || this.leave >= 0; }
-  fleeing(): boolean { return this.t === -3; }
-  playing(): boolean { return this.t >= 0; }
   sky(): { s: number; f: number } { return { s: this.storm, f: Math.max(this.flash, this.fire * 0.35) }; }
 
   private load(): Promise<boolean> {

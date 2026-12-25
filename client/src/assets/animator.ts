@@ -143,11 +143,5 @@ export class Animator {
     }
   }
 
-  hasAnimations(): boolean {
-    return this.hasClips;
-  }
 
-  getCurrent(): string | null {
-    return this.currentName;
-  }
 }

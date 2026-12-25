@@ -290,5 +290,3 @@ export function imkEnter(h: ImkHost): void {
   if (!S.view || S.view.cat !== curCat() || S.view.mine !== curMine() || Date.now() - S.at > 10000) void fetchView(true);
 }
 export function imkLeave(): void { S.active = false; if (S.timer) { window.clearInterval(S.timer); S.timer = 0; } }
-/** Тестам и роботам: текущая витрина. */
-export const imkState = (): { sub: string; view: ImkView | null; busy: boolean } => ({ sub: S.sub, view: S.view, busy: S.busy });

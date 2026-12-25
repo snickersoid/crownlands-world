@@ -3,7 +3,7 @@
 // Окно открывается само у входа переработки поместья и закрывается, когда лорд отошёл. Данные и действия — в мире (procInfo/procAct).
 import type { ProcInfo } from './kingdom-world';
 
-export interface ProcWorld { procInfo(): ProcInfo | null; procAct(a: string, v?: number): string; procScreen(): { x: number; y: number } | null }
+export interface ProcWorld { procInfo(): ProcInfo | null; procAct(a: string, v?: number): string }
 
 let box: HTMLDivElement | null = null, timer = 0, closedByUser = false, drag: { id: number; dx: number; dy: number } | null = null;
 

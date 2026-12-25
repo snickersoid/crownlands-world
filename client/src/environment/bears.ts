@@ -12,7 +12,7 @@ import { t, currentLang } from '../i18n';
 import { mobName } from '../mob-name';   // MOB-NAME
 import { mobCrown } from '../mob-reward';
 import { RARE_K, RARE_SC, rareTier, rareTagHtml, rareName, rareArmDmg, rareDodge, rareRage, RARE_RAGE_K } from '../mob-rare';   // MOB-RARE 10.12   // RARE-SKILL 10.12   // COOP-BEAR 24.12: редкость от логова
-import type { MorakHost, NetMob } from './moraks';
+import type { MorakHost, NetMob, MobNet } from './moraks';
 import { BeastRig } from '../entities/beast-rig';
 import { WolfHowl } from '../audio/wolf-howl';
 import { Brawl, Grudge, type Fighter } from './brawl';
@@ -359,11 +359,11 @@ export class Bears {
     return out;
   }
   /** COOP-BEAR 24.12: общий медведь по ключу 'b…' — для applyMobs (жизни с сервера, смерть, добыча на скольких делить). */
-  net(key: string): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+  net(key: string): MobNet | null {
     const m = this.byKey.get(key);
     if (!m) return null;
     return {
-      alive: () => this.alive(m), hp: () => m.hp, setHp: (n) => { m.hp = Math.min(m.hpMax, n); },
+      alive: () => this.alive(m), hp: () => m.hp, max: () => m.hpMax, resp: () => this.h.resp?.(m.home, RESPAWN) ?? RESPAWN, setHp: (n) => { m.hp = Math.min(m.hpMax, n); },
       kill: (ago = 0) => { if (!this.alive(m)) return; this.die(m, false); m.t = ago; m.respawnAt = Date.now() + Math.max(0, (this.h.resp?.(m.home, RESPAWN) ?? RESPAWN) - ago) * 1000; },
       give: (n) => this.give(m, n),
     };

@@ -53,8 +53,6 @@ const OBJ_SENT = -1e5;                // «по вершинам»
 const PAD = 20;                       // запас ровной части террасы у узлов (полторы ячейки сетки)
 // Джарвис 20.10 (fix1, П2/С4): камера третьего лица — просвет над землёй, шаг проверки отрезка «голова → глаз», сглаживание
 const CAM_CLEAR = 1.5, CAM_STEP = 2, CAM_TAU = 0.35, CAM_HEAD = 1.6;
-// Джарвис 20.10 (fix1, П3): на материке обычная камера смотрит вниз не круче ~16° — горизонт в верхней трети кадра (поле 58°)
-const CAM_PITCH_TAN = 0.2867;
 // Джарвис 20.10 (fix1, П1): габарит построек «Новых Земель», ед. — по GLB (min/max POSITION × масштаб модели × BLD_X/SHIP_X,
 // замер /root/work/terrain/fix1/foot.mjs). Ровная часть террасы = габарит + 2 (ядро) + PAD; прочие — 16.
 const BLD_R: Record<string, number> = {
@@ -406,7 +404,6 @@ class Relief {
   objOn = true;                                // подъём по центру объекта (робот может выключить для сравнения)
   private camL: pc.Vec3 | null = null;
   private readonly cv = new pc.Vec3();         // результат liftCam (без выделений в кадре)
-  private readonly sv = new pc.Vec3();         // результат liftSoft
   private readonly ov = new pc.Vec3();         // результат camShift (Джарвис 20.10, camrevert)
   private readonly cs = { up: 0, kk: 1, t: 0 };   // камера третьего лица: подъём над склоном, доля стрелы, время
   private cloudTex: pc.Texture | null = null;
@@ -429,7 +426,6 @@ class Relief {
   private gFiltered = false;                   // сейчас в буфере шара — без треугольников под лоскутом
   private gFilterOn = true;                    // робот: вырезка вкл./выкл.
   private patchSort = true;                    // Джарвис 20.10 (fix2, Р2): треугольники лоскута — от центра наружу (ближние раньше)
-  private noRaise = false;                     // робот: без подъёма цели камеры (замер цены неба)
   private fogTFix = -1;                        // робот: множитель тумана земли вручную (−1 — по плотности тумана сцены)
   private shLiftOn = true;                     // робот: тени по поднятым коробкам (М1) вкл./выкл.
   private patchBucket = 200;                   // Джарвис 20.10 (fix2, Р2): очередь отрисовки лоскута — первым из непрозрачных
@@ -590,7 +586,6 @@ class Relief {
     if (o.col) { this.colDepth = o.col === 'origin' ? 0 : o.col === 'sink' ? 600 : -1; this.setCol(); }
     if (o.gfilter != null) { this.gFilterOn = o.gfilter; if (!o.gfilter) this.globeIdx(null, 0); this.patchDirty = true; }
     if (o.sort != null) { this.patchSort = o.sort; this.patchDirty = true; }
-    if (o.raise != null) this.noRaise = !o.raise;
     if (o.fogT != null) this.fogTFix = o.fogT;
     if (o.shadowLift != null) this.shLiftOn = o.shadowLift;
     if (o.win === false) { try { this.dev!.scope.resolve('uRlfWin').setValue(new Float32Array([0, 0, 0, 2])); this.dev!.scope.resolve('uRlfWin2').setValue(2); this.globeIdx(null, 0); } catch { /* */ } }
@@ -922,12 +917,8 @@ class Relief {
   // ── высоты на процессоре ──
   /** Высота (ед.) в единичном направлении — с террасами, как рисуется. */
   hAt(x: number, y: number, z: number): number { return this.hs ? RC.sampleH(this.hs, this.n, this.q, x, y, z) : 0; }
-  /** Запечённая высота в единичном направлении (без террас, без нормировки) — сверка с Node бит в бит. */
-  hb(x: number, y: number, z: number): number { return this.base ? RC.sampleH(this.base, this.n, this.q, x, y, z) : NaN; }
   /** Высота точки/направления (любой длины) с террасами; рельеф не готов — 0. */
   h(d: V3): number { if (!this.active) return 0; const l = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) || 1; return this.hAt(d.x / l, d.y / l, d.z / l); }
-  /** Высота без террас (запечённая) — для правила квадрата и высоты террас. */
-  hBase(d: V3): number { if (!this.active || !this.base) return 0; const l = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) || 1; return RC.sampleH(this.base, this.n, this.q, d.x / l, d.y / l, d.z / l); }
   /** Точка как на экране: у поверхности — поднята на H по своему направлению (out можно не давать). */
   lift(p: V3, out?: pc.Vec3): pc.Vec3 {
     const o = out ?? new pc.Vec3();
@@ -944,13 +935,6 @@ class Relief {
   bakeH(x: number, y: number, z: number): number { return this.active ? this.hAt(x, y, z) : 0; }
   baked(mi: pc.MeshInstance): void { if (RELIEF_GATE) (mi as unknown as { _rlfBaked?: boolean })._rlfBaked = true; }   // fix2: без шлюза — меш не трогаем
   get bakeGen(): number { return this.active ? this.hGen : -2; }
-  /** Джарвис 20.10 (fix1, С3): габарит предмета (логический) → как на экране: объект поднят целиком на H под центром. */
-  liftBox(box: pc.BoundingBox): void {
-    if (!this.active) return;
-    const c = box.center, l = c.length();
-    if (l < BAND_LO || l > BAND_HI) return;
-    c.mulScalar(1 + this.hAt(c.x / l, c.y / l, c.z / l) / l);
-  }
   /**
    * Джарвис 20.10 (fix2, М2): точка позади камеры — как на экране. Камера поднята (liftCam), а worldToScreen поднимает и точку,
    * поэтому сравнивать надо поднятую точку с настоящей позицией камеры (было: логическая точка против поднятой камеры — на
@@ -1020,16 +1004,6 @@ class Relief {
     this.fogAt(Math.sqrt(x * x + y * y + z * z));   // Джарвис 19.10 (высокие горы): дымка редеет выше камеры
     return this.cv.set(x, y, z);
   }
-  /**
-   * Джарвис 20.10 (fix1, П3): на материке цель обычной камеры поднимается так, чтобы взгляд вниз был не круче ~16°: горизонт —
-   * в верхней трети кадра (поле 58°), горы и дальние холмы в кадре, герой — ниже середины. dy — глаз выше цели (ед.),
-   * dx — по горизонтали, farT — уход в космос (0…1), isle — Остров Нубов (там как было). Рельеф выключен — 0.
-   */
-  camRaise(dy: number, dx: number, farT: number, isle: boolean): number {
-    if (!this.active || this.noRaise || isle || !(dx > 0) || farT >= 1) return 0;
-    const ex = dy - dx * CAM_PITCH_TAN;
-    return ex > 0 ? ex * (1 - farT) : 0;
-  }
   /** Джарвис 19.10 (высокие горы): высота камеры — в дымку по высоте (выше камеры на FOG_DH+ ед. дымка реже). */
   private fogAt(r: number): void {
     if (!this.st.fog || !this.dev) return;
@@ -1045,14 +1019,6 @@ class Relief {
     if (!this.on) return null;
     this.seasonIdx = ((season % 4) + 4) % 4; this.setSnow();
     try { return makeSeasonTex(dev, this.seasonIdx); } catch (e) { console.warn('[relief] season', e); return null; }
-  }
-  /** Цель взгляда: тот же плавный подъём, что у камеры, без запоминания. */
-  liftSoft(p: pc.Vec3): pc.Vec3 {
-    if (!this.active) return p;
-    const l = p.length(); if (l < 1) return p;
-    const w = (1 - sst(R + 200, R + 700, l)) * sst(R - 400, R - 40, l);
-    if (w <= 0) return p;
-    return this.sv.copy(p).mulScalar(1 + (this.hAt(p.x / l, p.y / l, p.z / l) * w) / l);
   }
   /** Логическая (до подъёма) позиция камеры — небу (атмосфера считает рассеяние от неё). */
   camLogical(fallback: pc.Vec3): pc.Vec3 { return this.active && this.camL ? this.camL : fallback; }

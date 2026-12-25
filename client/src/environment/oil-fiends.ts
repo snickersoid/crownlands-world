@@ -10,7 +10,7 @@ import { Q_LEVEL } from './quality';
 import { t } from '../i18n';
 import { mobName } from '../mob-name';   // MOB-NAME
 import { mobCrown } from '../mob-reward';
-import { netLerp, netFwd, type MorakHost, type NetMob } from './moraks';
+import { netLerp, netFwd, type MorakHost, type NetMob, type MobNet } from './moraks';
 
 const NAFT_URL = 'assets/models/planet_oilfiend.glb';
 const NAFT_SC = 1.7, NAFT_H = 2.9;         // Олег 12.10: ростом как Морак (модель 1.7 → ~2.9)
@@ -32,8 +32,9 @@ const SURGE = 9.5;                         // рывок — на миг быс�
 const RISE_FAST = 1.3, DIVE_T = 1.1;       // с, всплывает после нырка / ныряет
 type Mode = 'hidden' | 'rise' | 'chase' | 'attack' | 'return' | 'sink' | 'dead' | 'dive';
 const MODES: Mode[] = ['hidden', 'rise', 'chase', 'attack', 'return', 'sink', 'dive'];
+const NET_FIGHT = ['chase', 'attack', 'rise', 'dive'], OWN_MS = 8000;   // SYNC-2512 (MOB-OWN)
 interface Naft { i: number; home: pc.Vec3; dir: pc.Vec3; fwd: pc.Vec3; mode: Mode; t: number; hp: number; speed: number; slot: number; swingT: number; hitDone: boolean; calm: number; respawnAt: number; emerge: number; horse: boolean; petAt?: number; spot: pc.Entity | null;
-  gaitT?: number; freezeT?: number; surgeT?: number; diveCd?: number; quick?: boolean; style?: number; swDur?: number; hit2?: boolean;
+  gaitT?: number; freezeT?: number; surgeT?: number; diveCd?: number; quick?: boolean; style?: number; swDur?: number; hit2?: boolean; mineT?: number;
   flinch?: number; stun?: number; poise?: number }   // Олег 13.10: отшатнулся от удара / ошеломлён серией ударов
 interface Slot { holder: pc.Entity; anim: Animator | null; owner: number; lunge: number }
 
@@ -162,9 +163,9 @@ export class OilFiends {
     try { window.dispatchEvent(new CustomEvent('kw-naft-kill')); } catch { /* */ }   // OILFULL 23.11: лист чертежа у нафта
   }
   /** Нафт как общий монстр (Олег 14.10). ago — сколько секунд уже лежит. */
-  net(i: number): { alive(): boolean; hp(): number; setHp(n: number): void; kill(ago?: number): void; give(n: number): void } | null {
+  net(i: number): MobNet | null {
     const m = this.list[i];
-    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, setHp: (n) => { m.hp = n; },
+    return !m ? null : { alive: () => m.mode !== 'dead', hp: () => m.hp, max: () => NAFT_HP, resp: () => NAFT_RESPAWN, setHp: (n) => { m.hp = n; },
       kill: (ago = 0) => { this.set(m, 'dead'); m.hp = 0; m.horse = false; m.t = ago; m.respawnAt = Date.now() + (NAFT_RESPAWN - ago) * 1000; }, give: (n) => this.give(n) };
   }
   /** Нафта ведёт другой игрок — повторяем его движения. */
@@ -182,7 +183,7 @@ export class OilFiends {
   }
   private takeHit(m: Naft, atk: number, horse = false): { dmg: number; kill: boolean } {
     const H = this.host, r = H.dmg(atk, NAFT_DEF);
-    m.hp -= r.dmg;
+    m.hp -= r.dmg; m.mineT = performance.now();   // SYNC-2512 (MOB-OWN)
     if (m.slot >= 0) H.flash?.(this.pool[m.slot]?.holder, r.crit);   // Олег 14.10: вспышка от удара
     H.floatText(this.pos(m, NAFT_H + 0.6), `${r.dmg}${r.crit ? '!' : ''}`, r.crit ? '#ffd24a' : '#ffffff', r.crit);
     H.hitAt?.(this.pos(m, NAFT_H * 0.55), 'oil');   // Олег 13.10: из Нафта летят чёрные брызги нефти
@@ -302,7 +303,9 @@ export class OilFiends {
       const safe = H.heroSafe(), map = H.mapMode();
       for (const m of this.near) {
         // Олег 14.10: общий монстр — в бою его ведёт один игрок, остальные видят его там же
-        const key = 'n' + m.i, ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        const key = 'n' + m.i;
+        let ns = m.mode !== 'dead' ? H.netGet?.(key) ?? null : null;
+        if (ns && !NET_FIGHT.includes(ns.mo) && m.mineT && performance.now() - m.mineT < OWN_MS) ns = null;   // SYNC-2512 (MOB-OWN)
         if (ns) this.puppet(m, ns, dt);
         else {
           this.think(m, dt, hd, hp, safe);

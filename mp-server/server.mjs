@@ -1,12 +1,8 @@
-// Crownville Survivors — MP relay (мульти-комнаты: главная 'main' + кастом-бои по коду с параметрами).
-import { WebSocketServer } from 'ws';
+// Новые Земли — сервер мира (HTTP).
 import http from 'http';
 import fs from 'fs';
 import crypto from 'crypto';
 import { reliefSteep } from './relief-srv.mjs';   // Джарвис 18.10 (рельеф): опция RELIEF_SRV
-import { goldSyncEnabled, getPlayer, adjustGold, getCommander, getHeroStats } from './crown-gold.mjs';
-import { initEnemySim, stepEnemySim, serializeEnemies, applyEnemyHit, clearEnemySim, setPlayerCombat } from './enemy-sim.mjs';
-import { initBots, stepBots, serializeBots, aliveBots, clearBots } from './enemy-sim.mjs';
 import { initAgents, agentChat, agentHttp } from './agents.mjs';
 import { initHosts, hostsChat, hostsHttp, hostsPose, hostsView } from './hosts.mjs';   // ЭФИР 14.12
 import { initSlaves, kgSlaves, trStock, trSold, trRevenue, whIncome, mkNotify, whHas, whTakeLot, whBackLot, whLotCap, moveWipe, whBought } from './slaves.mjs';   // CE-MER: trRevenue   // Олег 20.10: рынок рабов
@@ -33,444 +29,8 @@ process.on('unhandledRejection', (e) => { try { console.error('[mp] unhandledRej
 // Джарвис 18.10 (дыры): поле тела POST — только простой тип (строка/число/логическое/пусто), не объект/массив.
 const jvPrim = (v) => v == null || typeof v !== 'object';
 const PORT = Number(process.env.PORT || 3080);
-const MAX_PLAYERS = Number(process.env.MAX_PLAYERS || 100);
-const ROOM_CAP = Number(process.env.ROOM_CAP || 100); // жёсткий потолок вместимости кольца
-const START_MIN = Number(process.env.START_MIN || 2);
-const LOBBY_SECS = Number(process.env.LOBBY_SECS || 30);
-const TICK_MS = Number(process.env.TICK_MS || 100);
-const NET_TICK_MS = process.env.SERVER_ENEMIES === 1 ? 50 : TICK_MS; // серверный бой = 20 Гц (Э3)
-const ECONOMY = process.env.ECONOMY === '1';
-const SERVER_ENEMIES = process.env.SERVER_ENEMIES === '1';
-const ENTRY = Number(process.env.ENTRY_COINS || 1000);
-const KILL_REWARD = Number(process.env.KILL_REWARD || 500);
-const START_BALANCE = Number(process.env.START_BALANCE || 0);   // CE-NOGOLD2: фантомных стартовых монет Survivors (было 10000) больше нет
+// COINS_FILE: самих монет Survivors больше нет, но по этому пути считается папка данных мира (KG_DIR, PROFILE_DIR). Не менять.
 const COINS_FILE = process.env.COINS_FILE || '/data/coins.json';
-const WIN_SPLIT = [0.5, 0.3, 0.2];
-function splitFor(room) {
-  if (!room.custom) return WIN_SPLIT;                 // Королевская битва — топ-3
-  const n = room.participants || room.players.size;   // реальные участники
-  const w = Math.min(Math.max(1, room.winners || 1), Math.max(1, n)); // призовых мест, не больше участников
-  if (w <= 1) return [1];
-  if (w === 2) return [0.6, 0.4];
-  return WIN_SPLIT;
-}
-const END_RESET_MS = Number(process.env.END_RESET_MS || 12000);
-const ADMIN_IDS = String(process.env.SURVIVORS_ADMIN_ID || '<ADMIN_TG_ID>').split(',').map(s => s.trim()).filter(Boolean); const ADMIN_ID = ADMIN_IDS[0];
-const VOICE_URL = process.env.VOICE_URL || 'http://crownville-voice:3090';
-const AUTO_LOBBY_MS = Number(process.env.AUTO_LOBBY_SECS || 30) * 1000; // главная: набор игроков
-const FULL_START_MS = Number(process.env.FULL_START_SECS || 5) * 1000;  // полный набор -> старт через 5с
-const QUICK_START_MS = Number(process.env.QUICK_START_SECS || 15) * 1000; // кворум -> быстрый старт
-const QUICK_MIN = Number(process.env.QUICK_MIN || 4); // сколько оплативших для быстрого старта
-const BOT_FILL_MIN = Number(process.env.BOT_FILL_MIN || 5); // добивать ботами только до этого числа тел (5+ живых -> без ботов)
-const BOT_ENTRY = Number(process.env.BOT_ENTRY || 100);                 // бот вкладывает в пул 100, не entry
-const CUSTOM_GRACE_MS = Number(process.env.CUSTOM_GRACE_MS || 300000);  // пустая кастом-комната живёт ещё 5 мин (инвайт)
-
-// ── Турнир по пропускам (Королевская битва) ─────────────────────────────────
-// Отдельная комната, вход ТОЛЬКО по валидному пропуску. Пропусков ровно
-// TOURNEY_PER_CLAN на клан → «максимум N человек от клана» обеспечивается
-// самой раздачей (дефицит пропусков), доп. проверки клан-БД не нужны.
-const TOURNEY_CODE = String(process.env.TOURNEY_CODE || 'ROYAL');
-const TOURNEY_ENTRY = Number(process.env.TOURNEY_ENTRY || 0);        // 0 = вход бесплатный, пропуск и есть билет
-const TOURNEY_PER_CLAN = Number(process.env.TOURNEY_PER_CLAN || 5);  // сколько пропусков на клан (=макс. людей от клана)
-let TOURNEY_START = Number(process.env.TOURNEY_START || 0);          // epoch ms; 0 = старт вручную (админ жмёт «Начать»)
-const PASS_FILE = process.env.PASS_FILE || '/data/tourney-passes.json';
-let PASSES = {}; // code(UPPER) -> { clan, usedBy }
-function loadPasses() {
-  try { const j = JSON.parse(fs.readFileSync(PASS_FILE, 'utf8')); PASSES = (j && j.passes) || {}; if (j && j.startAt && !process.env.TOURNEY_START) TOURNEY_START = Number(j.startAt) || TOURNEY_START; }
-  catch (_) { PASSES = {}; }
-}
-function savePasses() { try { fs.writeFileSync(PASS_FILE, JSON.stringify({ passes: PASSES, startAt: TOURNEY_START }, null, 0)); } catch (e) { console.error('[mp] savePasses', e && e.message); } }
-
-// ── Недельный зачёт кланов по киллам (турнир по пропускам) ─────────────────────
-const CLAN_SCORE_FILE = process.env.CLAN_SCORE_FILE || (PASS_FILE.replace(/[^/]+$/, '') + 'tourney-clan-scores.json');
-function weekKey(ts) {
-  const d = new Date(ts != null ? ts : Date.now());
-  const dow = (d.getUTCDay() + 6) % 7; // 0 = понедельник
-  const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow));
-  return mon.toISOString().slice(0, 10); // YYYY-MM-DD (понедельник недели, UTC)
-}
-let CLAN_SCORES = { week: weekKey(), scores: {} };
-try { const j = JSON.parse(fs.readFileSync(CLAN_SCORE_FILE, 'utf8')); if (j && j.week && j.scores) CLAN_SCORES = j; } catch (_) {}
-function saveClanScores() { try { fs.mkdirSync(CLAN_SCORE_FILE.replace(/\/[^/]+$/, ''), { recursive: true }); fs.writeFileSync(CLAN_SCORE_FILE, JSON.stringify(CLAN_SCORES, null, 0)); } catch (e) { console.error('[mp] saveClanScores', e && e.message); } }
-// Начислить очки (киллы) кланам по итогам матча турнира. Смена недели -> авто-сброс.
-function accrueClanScores(room) {
-  if (!room || !room.tourney) return;
-  const wk = weekKey();
-  if (CLAN_SCORES.week !== wk) CLAN_SCORES = { week: wk, scores: {} };
-  for (const p of room.players.values()) {
-    if (!p.inMatch || !p.clan) continue;
-    const sc = CLAN_SCORES.scores[p.clan] || (CLAN_SCORES.scores[p.clan] = { kills: 0, matches: 0, wins: 0 });
-    sc.kills += (p.kills || 0);
-    sc.matches += 1;
-    if (p.place === 1) sc.wins += 1;
-  }
-  saveClanScores();
-  const top = Object.entries(CLAN_SCORES.scores).sort((a, b) => b[1].kills - a[1].kills)[0];
-  console.log('[mp] clan-score week=' + wk + (top ? ' leader=' + top[0] + ' ' + top[1].kills + 'k' : ''));
-}
-function clanBoard() {
-  const wk = weekKey();
-  const cur = (CLAN_SCORES.week === wk) ? CLAN_SCORES.scores : {};
-  return { week: wk, board: Object.entries(cur).map(([clan, sc]) => ({ clan, kills: sc.kills, matches: sc.matches, wins: sc.wins })).sort((a, b) => b.kills - a.kills) };
-}
-loadPasses();
-console.log('[mp] tourney: code=' + TOURNEY_CODE + ' passes=' + Object.keys(PASSES).length + ' start=' + (TOURNEY_START ? new Date(TOURNEY_START).toISOString() : 'manual'));
-// Проверка пропуска: валиден и не занят другим tg-id (первый вход привязывает).
-function checkPass(pass, id) {
-  const key = String(pass || '').trim().toUpperCase();
-  const rec = PASSES[key];
-  if (!rec) return { ok: false, err: 'badpass' };
-  if (rec.usedBy && String(rec.usedBy) !== String(id || '')) return { ok: false, err: 'taken' };
-  return { ok: true, rec, key };
-}
-
-let coins = {};
-try { coins = JSON.parse(fs.readFileSync(COINS_FILE, 'utf8')); } catch (_) { coins = {}; }
-let coinsDirty = false;
-function getBal(id) { if (id && !(id in coins)) { coins[id] = START_BALANCE; coinsDirty = true; } return id ? coins[id] : 0; }
-function addBal(id, d) { if (!id) return 0; coins[id] = getBal(id) + d; coinsDirty = true; return coins[id]; }
-setInterval(() => { if (!coinsDirty) return; try { fs.mkdirSync(COINS_FILE.replace(/\/[^/]+$/, ''), { recursive: true }); fs.writeFileSync(COINS_FILE, JSON.stringify(coins)); coinsDirty = false; } catch (_) {} }, 3000);
-
-// P2P-рынок голды: заявки на продажу голды за TON. Выплату TON проводит владелец
-// вручную (реальный TON — жёсткий стоп на автовыплату). Здесь только очередь заявок.
-const P2P_FILE = process.env.P2P_FILE || '/data/p2p-orders.json';
-let p2pOrders = [];
-try { p2pOrders = JSON.parse(fs.readFileSync(P2P_FILE, 'utf8')); } catch (_) { p2pOrders = []; }
-
-// --- Параметры P2P-рынка (задача Олега 2026-08-25) ---
-// Базовая цена 0.000001 TON за 1 голду, коридор ±20% (маркет-мейкер держит цену),
-// комиссия 1% с КАЖДОЙ стороны сделки, маркет-мейкер = аккаунт Олега.
-const P2P_BASE_PRICE = Number(process.env.P2P_BASE_PRICE || 0.000001); // TON за 1 голду
-const P2P_FEE = Number(process.env.P2P_FEE || 0.01);                   // 1% с каждой стороны
-const P2P_CORRIDOR = Number(process.env.P2P_CORRIDOR || 0.20);         // держим цену в ±20%
-const P2P_MM_ID = String(process.env.P2P_MM_ID || '<ADMIN_TG_ID>');        // маркет-мейкер (Олег)
-const P2P_MARKET_FILE = process.env.P2P_MARKET_FILE || '/data/p2p-market.json';
-const P2P_ENABLED = String(process.env.P2P_ENABLED || '0') === '1'; // P2P рынок отключён (Олег 27.08): оставляем только магазин голды
-let p2pMarket = { price: P2P_BASE_PRICE, base: P2P_BASE_PRICE, updated: Date.now() };
-try { p2pMarket = { ...p2pMarket, ...JSON.parse(fs.readFileSync(P2P_MARKET_FILE, 'utf8')) }; } catch (_) {}
-function p2pClamp(p) { const b = p2pMarket.base || P2P_BASE_PRICE; return Math.min(b * (1 + P2P_CORRIDOR), Math.max(b * (1 - P2P_CORRIDOR), p)); }
-function p2pMarketInfo() {
-  const b = p2pMarket.base || P2P_BASE_PRICE;
-  return { price: p2pClamp(p2pMarket.price || b), base: b, min: b * (1 - P2P_CORRIDOR), max: b * (1 + P2P_CORRIDOR), fee: P2P_FEE, corridor: P2P_CORRIDOR, mm: P2P_MM_ID };
-}
-function p2pNudge(dir) { // dir<0 продажа давит цену вниз, dir>0 покупка вверх; всё внутри коридора
-  p2pMarket.price = p2pClamp((p2pMarket.price || P2P_BASE_PRICE) * (1 + dir * 0.002));
-  p2pMarket.updated = Date.now();
-  try { fs.writeFileSync(P2P_MARKET_FILE, JSON.stringify(p2pMarket)); } catch (_) {}
-}
-// Цена ордера: игрок может указать свою (конкурирует в очереди по выгодной цене),
-// но держим её в коридоре ±20%. Пусто/невалидно — берём текущую рыночную.
-function p2pOrderPrice(raw) {
-  const p = Number(raw);
-  if (p > 0 && isFinite(p)) return p2pClamp(p);
-  return p2pMarketInfo().price;
-}
-let p2pSeq = p2pOrders.length;
-function p2pOid() { p2pSeq++; return 'o' + Date.now().toString(36) + '_' + p2pSeq.toString(36); }
-// Открытые (pending) ордера для стакана. addr/tg-id наружу НЕ отдаём — только флаги «мой»/«ММ».
-function p2pOpenOrders(me) {
-  return p2pOrders.filter((o) => o.status === 'pending').map((o) => ({
-    oid: o.oid || null, side: o.side, amount: o.amount, price: o.price,
-    gross: o.gross, net: o.net, ts: o.ts, mm: !!o.mm, mine: !!(me && String(o.id) === me),
-  }));
-}
-
-// --- Маркет-мейкер (аккаунт Олега) держит ценовой коридор ---
-// Вместо надписи «коридор ±20%» рынок держит ММ: две стоящие котировки —
-// покупка голды на нижней границе и продажа на верхней. Торгует голдой/TON
-// с аккаунта P2P_MM_ID (Олег). Реальный TON НЕ двигается кодом — сеттл, как и
-// у обычных ордеров, ручной (жёсткий стоп на вывод средств). Управляется env P2P_MM_*.
-const P2P_MM_ON = String(process.env.P2P_MM_ON || '1') === '1';
-const P2P_MM_GOLD = Math.floor(Number(process.env.P2P_MM_GOLD || 500000)); // объём каждой котировки ММ
-const P2P_MM_ADDR = String(process.env.P2P_MM_ADDR || '').slice(0, 80);     // кошелёк ММ (Олег), для сеттла
-function p2pEnsureMMQuotes() {
-  if (!P2P_MM_ON || !(P2P_MM_GOLD > 0)) return;
-  const info = p2pMarketInfo();
-  const want = [
-    { side: 'sell', price: info.max }, // ММ продаёт голду на верхней границе коридора
-    { side: 'buy', price: info.min },  // ММ покупает голду на нижней границе коридора
-  ];
-  let changed = false;
-  for (const w of want) {
-    const gross = P2P_MM_GOLD * w.price;
-    const fee = gross * P2P_FEE;
-    const net = w.side === 'sell' ? gross - fee : gross + fee;
-    let o = p2pOrders.find((x) => x.mm && x.side === w.side && x.status === 'pending');
-    if (!o) {
-      p2pOrders.push({ oid: p2pOid(), id: P2P_MM_ID, addr: P2P_MM_ADDR, mm: true, side: w.side,
-        amount: P2P_MM_GOLD, price: w.price, gross, fee, net, ts: Date.now(), status: 'pending' });
-      changed = true;
-    } else if (o.price !== w.price || o.amount !== P2P_MM_GOLD) {
-      o.price = w.price; o.amount = P2P_MM_GOLD; o.gross = gross; o.fee = fee; o.net = net;
-      changed = true;
-    }
-  }
-  if (changed) { try { fs.writeFileSync(P2P_FILE, JSON.stringify(p2pOrders, null, 2)); } catch (_) {} }
-}
-
-// --- Внутренний TON-баланс (ИГРОВОЙ, НЕ реальный вывод средств). ---
-// Это игровые «внутренние TON»: просто числа в файле, которые переходят между
-// игроками при сеттле P2P (покупатель -> продавец). Реального перевода/вывода
-// средств тут НЕТ — вывод реального TON по-прежнему жёсткий стоп. Внутренний
-// баланс пополняется из УЖЕ сделанных игроком ончейн-депозитов на пресейл-кошелёк
-// (считаем их сервером через toncenter — только ЧТЕНИЕ) и/или ручным грантом владельца.
-const TON_FILE = process.env.TON_FILE || '/data/ton-balances.json';
-const P2P_PRESALE_ADDR = String(process.env.P2P_PRESALE_ADDR || 'UQA1_pxFVwvd4qI2P14jwBrm6TnpuAbBbKCPpaZrAVnpvEyh');
-const TON_FROM_DEPOSITS = String(process.env.TON_FROM_DEPOSITS || '0') === '1'; // кредитовать внутр. TON из ЛЮБЫХ ончейн-депозитов (ВЫКЛ по умолчанию — это давало ошибочные пополнения: реф-покупки/голда-топапы капали как TON)
-const TON_TOPUPS_ON = String(process.env.TON_TOPUPS_ON || '1') === '1'; // кредитовать внутр. TON из ЯВНЫХ TON-пополнений (маркер «TON deposit», кнопка «Пополнить внутренний TON»)
-let tonLedger = { bal: {}, dep: {}, top: {} }; // bal: внутренний баланс; dep: зачтённые общие депозиты (legacy); top: зачтённые явные TON-пополнения
-try { const j = JSON.parse(fs.readFileSync(TON_FILE, 'utf8')); if (j && typeof j === 'object') tonLedger = { bal: j.bal || {}, dep: j.dep || {}, top: j.top || {} }; } catch (_) {}
-function tonSave() { try { fs.writeFileSync(TON_FILE, JSON.stringify(tonLedger)); } catch (_) {} }
-function tonBalOf(id) { return Math.max(0, Number(tonLedger.bal[String(id)] || 0)); }
-function tonCredit(id, amt) { id = String(id); if (!(amt > 0)) return tonBalOf(id); tonLedger.bal[id] = tonBalOf(id) + Number(amt); tonSave(); return tonLedger.bal[id]; }
-function tonCharge(id, amt) { id = String(id); if (!(amt > 0)) return true; if (tonBalOf(id) < amt - 1e-9) return false; tonLedger.bal[id] = tonBalOf(id) - Number(amt); tonSave(); return true; }
-
-// Суммарные ончейн-пополнения игрока (TON) на пресейл-кошелёк — ТОЛЬКО ЧТЕНИЕ (не трогаем средства).
-async function onchainDepositedTon(id) {
-  id = String(id || ''); if (!id || id === '0') return null;
-  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const marker = new RegExp('Buyer\\s+(?:@\\S+\\s+)?' + esc + '(?:\\D|$)'); // id как ПОКУПАТЕЛЬ, не реферал
-  let total = 0, found = false, lt = '', hash = '';
-  try {
-    for (let page = 0; page < 4; page++) {
-      let url = 'https://toncenter.com/api/v2/getTransactions?address=' + encodeURIComponent(P2P_PRESALE_ADDR) + '&limit=50&archival=true';
-      if (lt && hash) url += '&lt=' + encodeURIComponent(lt) + '&hash=' + encodeURIComponent(hash);
-      const r = await fetch(url); const j = await r.json();
-      const list = (j && j.ok && Array.isArray(j.result)) ? j.result : [];
-      if (!list.length) break;
-      for (const tx of list) { const msg = tx?.in_msg?.message || ''; if (marker.test(msg)) { total += (Number(tx.in_msg?.value) || 0) / 1e9; found = true; } }
-      if (list.length < 50) break;
-      const last = list[list.length - 1]; lt = String(last?.transaction_id?.lt || ''); hash = String(last?.transaction_id?.hash || '');
-      if (!lt || !hash) break;
-    }
-  } catch (_) { return found ? total : null; }
-  return total;
-}
-// Зачесть ПРИРОСТ ончейн-депозитов игрока во внутренний TON-баланс. Идемпотентно по dep:
-// повторный вызов кредитует только новую разницу, старое не дублируется.
-async function tonSyncDeposits(id) {
-  id = String(id || ''); if (!id) return 0;
-  if (!TON_FROM_DEPOSITS) return tonBalOf(id);
-  let dep = null; try { dep = await onchainDepositedTon(id); } catch (_) { dep = null; }
-  if (dep == null) return tonBalOf(id); // сеть недоступна — оставляем баланс как есть
-  const seen = Number(tonLedger.dep[id] || 0);
-  if (dep > seen + 1e-9) { tonLedger.bal[id] = tonBalOf(id) + (dep - seen); tonLedger.dep[id] = dep; tonSave(); }
-  return tonBalOf(id);
-}
-
-// Сумма ЯВНЫХ TON-пополнений игрока (кнопка «Пополнить внутренний TON») на пресейл-кошелёк.
-// Отдельный маркер «TON deposit» (НЕ голда-топап «topup», НЕ реферал «Ref», НЕ пресейл «Tier»,
-// НЕ «P2P unlock») — id стоит как ПОКУПАТЕЛЬ. Так исключены ошибочные зачёты чужих/иных операций.
-async function onchainTonTopups(id) {
-  id = String(id || ''); if (!id || id === '0') return null;
-  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const marker = new RegExp('TON deposit\\..*Buyer\\s+(?:@\\S+\\s+)?' + esc + '(?:\\D|$)');
-  let total = 0, found = false, lt = '', hash = '';
-  try {
-    for (let page = 0; page < 4; page++) {
-      let url = 'https://toncenter.com/api/v2/getTransactions?address=' + encodeURIComponent(P2P_PRESALE_ADDR) + '&limit=50&archival=true';
-      if (lt && hash) url += '&lt=' + encodeURIComponent(lt) + '&hash=' + encodeURIComponent(hash);
-      const r = await fetch(url); const j = await r.json();
-      const list = (j && j.ok && Array.isArray(j.result)) ? j.result : [];
-      if (!list.length) break;
-      for (const tx of list) { const msg = tx?.in_msg?.message || ''; if (marker.test(msg)) { total += (Number(tx.in_msg?.value) || 0) / 1e9; found = true; } }
-      if (list.length < 50) break;
-      const last = list[list.length - 1]; lt = String(last?.transaction_id?.lt || ''); hash = String(last?.transaction_id?.hash || '');
-      if (!lt || !hash) break;
-    }
-  } catch (_) { return found ? total : null; }
-  return total;
-}
-// Зачесть ПРИРОСТ явных TON-пополнений во внутренний баланс. Идемпотентно по top:
-// повторный вызов кредитует только новую разницу. Своя учётная ячейка (top) — не пересекается с legacy dep.
-async function tonSyncTopups(id) {
-  id = String(id || ''); if (!id) return tonBalOf(id);
-  if (!TON_TOPUPS_ON) return tonBalOf(id);
-  let dep = null; try { dep = await onchainTonTopups(id); } catch (_) { dep = null; }
-  if (dep == null) return tonBalOf(id); // сеть недоступна — оставляем баланс как есть
-  tonLedger.top = tonLedger.top || {};
-  const seen = Number(tonLedger.top[id] || 0);
-  if (dep > seen + 1e-9) { tonLedger.bal[id] = tonBalOf(id) + (dep - seen); tonLedger.top[id] = dep; tonSave(); }
-  return tonBalOf(id);
-}
-// Единая синхронизация внутр. TON перед операциями: legacy-депозиты (по умолч. выключены) + явные TON-пополнения.
-async function tonSync(id) { await tonSyncDeposits(id); return await tonSyncTopups(id); }
-
-// --- Единая голда с Crownville (Вариант А). Флаг CROWNVILLE_GOLD_SYNC=1. ---
-const SYNC = goldSyncEnabled();
-console.log('[mp] gold sync = ' + (SYNC ? 'ON -> Crownville (mainGold)' : 'off (local coins.json)'));
-// Прочитать баланс: при SYNC — из Crownville (кэшируем в coins для фолбэка); иначе локально.
-async function balOf(id) {
-  if (!id) return 0;
-  if (SYNC) {
-    const p = await getPlayer(id);
-    if (p === null) { if (!(id in coins)) { coins[id] = 0; coinsDirty = true; } return coins[id]; }
-    if (p.exists) { coins[id] = p.mainGold; coinsDirty = true; return p.mainGold; }
-    return getBal(id);
-  }
-  return getBal(id);
-}
-// Списать entry: при SYNC — debit из main-баланса Crownville. Возвращает { ok, bal, err }.
-async function chargeEntry(id, amount, reason = 'survivors_entry') {
-  if (SYNC) {
-    if (!id) return { ok: false, bal: 0 };
-    const r = await adjustGold(id, -amount, reason);
-    if (r.ok) { coins[id] = r.gold; coinsDirty = true; return { ok: true, bal: r.gold }; }
-    if (r.error === 'insufficient_gold') return { ok: false, bal: (r.gold != null ? r.gold : await balOf(id)), err: 'insufficient_gold' };
-    if (r.error === 'player_not_found') { const bal = getBal(id); if (bal < amount) return { ok: false, bal }; addBal(id, -amount); return { ok: true, bal: getBal(id) }; }
-    return { ok: false, bal: (id in coins) ? coins[id] : 0, err: r.error || 'network' };
-  }
-  const bal = getBal(id);
-  if (!id || bal < amount) return { ok: false, bal };
-  addBal(id, -amount);
-  return { ok: true, bal: getBal(id) };
-}
-// Начислить (награда/возврат): при SYNC — grant в Crownville. Возвращает новый баланс.
-async function credit(id, amount, reason) {
-  if (amount <= 0) return await balOf(id);
-  if (SYNC && id) {
-    const r = await adjustGold(id, amount, reason || 'survivors_reward');
-    if (r.ok) { coins[id] = r.gold; coinsDirty = true; return r.gold; }
-    return addBal(id, amount);
-  }
-  return addBal(id, amount);
-}
-
-let nextPid = 1;
-let mainSeq = 0; // счётчик инстансов main
-const rooms = new Map(); // code -> room
-
-function randCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
-function makeRoom(code, opts) {
-  opts = opts || {};
-  return {
-    code, players: new Map(), status: 'lobby', startAt: 0,
-    seed: Math.floor(Math.random() * 1e9), pool: 0, paidIds: new Set(), lobbyTimer: null, endResetTimer: null,
-    mobs: opts.mobs !== false,
-    maxPlayers: Math.max(2, Math.min(ROOM_CAP, Number(opts.maxPlayers) || MAX_PLAYERS)),
-    entry: opts.entry != null ? Math.max(0, Number(opts.entry)) : ENTRY,
-    winners: Math.max(1, Math.min(3, Number(opts.winners) || 1)),
-    creatorId: opts.creatorId || ADMIN_ID,
-    custom: code !== 'main',
-  };
-}
-function resetRoom(room) {
-  if (room.lobbyTimer) { clearTimeout(room.lobbyTimer); room.lobbyTimer = null; }
-  if (room.tourneyTimer) { clearTimeout(room.tourneyTimer); room.tourneyTimer = null; }
-  if (room.endResetTimer) { clearTimeout(room.endResetTimer); room.endResetTimer = null; }
-  room.status = 'lobby'; room.pool = 0; room.paidIds = new Set();
-  room.seed = Math.floor(Math.random() * 1e9); room.startAt = 0; room.startMode = null;
-  for (const p of room.players.values()) { p.inMatch = false; p.alive = true; p.paid = false; p.place = 0; p.rewarded = false; p.lastHitBy = undefined; p.lastHitAt = undefined; p.hp = p.maxHp || 100; }
-  console.log('[mp] ROOM ' + room.code + ' reset -> lobby');
-}
-function openRoom(code, opts) {
-  const key = code || 'main';
-  let room = rooms.get(key);
-  if (!room) { room = makeRoom(key, opts || (key === 'main' ? {} : null)); if (key === 'main' || opts) rooms.set(key, room); else return null; }
-  if (room && room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
-  if (room.status === 'ended') resetRoom(room);
-  return room;
-}
-
-function roster(room) { return [...room.players.values()].map((p) => ({ pid: p.pid, id: p.id, name: p.name, hero: p.hero, photo: p.photo, paid: !!p.paid, real: true })); }
-function send(ws, obj) { try { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); } catch (_) {} }
-function broadcast(room, obj, exceptPid) { const s = JSON.stringify(obj); for (const p of room.players.values()) { if (p.pid === exceptPid) continue; try { if (p.ws.readyState === 1) p.ws.send(s); } catch (_) {} } }
-function aliveReal(room) { return [...room.players.values()].filter((p) => p.inMatch && p.alive).length; }
-function readyCount(room) { return ECONOMY ? [...room.players.values()].filter((p) => p.paid).length : room.players.size; }
-function poolMsg(room) { return { t: 'pool', pool: room.pool, entry: room.entry, ready: readyCount(room), players: roster(room) }; }
-function isStarter(room, id) { return String(id) === String(room.creatorId) || ADMIN_IDS.includes(String(id)); }
-
-function startMatch(room, force) {
-  if (room.status !== 'lobby') return;
-  // Кто-то жмёт «Оплатить» прямо на нуле таймера — дебет голды в полёте (сетевой await).
-  // Не стартуем сейчас, чтобы не выкинуть плательщика: держим лобби ещё ~1.5с (только авто-старт).
-  if (force === 'auto' && ECONOMY && [...room.players.values()].some((p) => p.paying)) {
-    if (room.lobbyTimer) clearTimeout(room.lobbyTimer);
-    room.startAt = Date.now() + 1500; room.startMode = 'auto';
-    room.lobbyTimer = setTimeout(() => startMatch(room, 'auto'), 1500);
-    broadcast(room, { t: 'lobby', startInMs: 1500, players: roster(room) });
-    return;
-  }
-  if (force && readyCount(room) < 1) return;
-  if (!force && readyCount(room) < START_MIN) { if (room.lobbyTimer) { clearTimeout(room.lobbyTimer); room.lobbyTimer = null; } broadcast(room, { t: 'lobby', startInMs: 0, players: roster(room) }); return; }
-  if (room.lobbyTimer) { clearTimeout(room.lobbyTimer); room.lobbyTimer = null; }
-  if (ECONOMY) for (const [pid, p] of [...room.players]) if (!p.paid) { send(p.ws, { t: 'kicked', reason: 'unpaid' }); room.players.delete(pid); }
-  room.status = 'active';
-  if (room.code === 'main') { rooms.delete('main'); room.code = 'main#' + (++mainSeq); room.instance = true; rooms.set(room.code, room); console.log('[mp] main match detached -> ' + room.code + '; fresh main lobby open'); }
-  room.participants = room.players.size;
-  for (const p of room.players.values()) { p.inMatch = true; p.alive = true; p.place = 0; p.rewarded = false; p.hp = p.maxHp || 100; }
-  room.startMode = null;
-  const botFill = room.custom ? 0 : Math.max(0, BOT_FILL_MIN - room.players.size); // кастом — без ботов; главная — добивка лишь до минимума
-  if (ECONOMY) { room.pool += botFill * BOT_ENTRY; room.pool = Math.min(room.pool, room.maxPlayers * room.entry); }
-  room.startPool = room.pool; // база для сплита призов (не плывёт по мере выплат)
-  const srvEnemies = SERVER_ENEMIES && !!room.mobs;
-  room.srvCombat = srvEnemies;
-  if (srvEnemies) { try { initEnemySim(room, Date.now()); } catch (e) { console.error('[esim] init', e.message); } }
-  if (srvEnemies) { room.replay = { id: room.code + ':' + Date.now(), startMs: Date.now(), acc: 999, frames: [], roster: roster(room) }; }
-  if (srvEnemies) { try { initBots(room, botFill, Date.now()); } catch (e) { console.error('[bots] init', e.message); } }
-  broadcast(room, { t: 'start', seed: room.seed, botFill, players: roster(room), pool: room.pool, mobs: room.mobs, maxPlayers: room.maxPlayers, participants: room.players.size, winners: room.winners, srvEnemies, replayId: room.replay ? room.replay.id : null });
-  console.log('[mp] START ' + room.code + ': ' + room.players.size + ' real + ' + botFill + ' bots, pool=' + room.pool + ', mobs=' + room.mobs);
-  if (VOICE_URL) {
-    room.matchId = room.code + '_' + (room.matchNum = (room.matchNum || 0) + 1);
-    fetch(VOICE_URL + '/create?match=' + room.matchId).then((r) => r.json()).then((j) => { if (j && j.ok && j.link) { room.voiceLink = j.link; broadcast(room, { t: 'voice', url: j.link }); } }).catch(() => {});
-  }
-}
-function scheduleAuto(room) {
-  if (room.status !== 'lobby') return;
-  const ready = readyCount(room);
-  if (ready < 1) {
-    if (room.lobbyTimer) { clearTimeout(room.lobbyTimer); room.lobbyTimer = null; }
-    room.startAt = 0; room.startMode = null;
-    broadcast(room, { t: 'lobby', startInMs: 0, players: roster(room) });
-    return;
-  }
-  // чем больше оплативших — тем раньше старт; таймер только сокращается, не удлиняется
-  const delay = ready >= room.maxPlayers ? FULL_START_MS : (ready >= QUICK_MIN ? QUICK_START_MS : AUTO_LOBBY_MS);
-  const target = Date.now() + delay;
-  const stale = !room.startAt || room.startAt <= Date.now();
-  if (!room.lobbyTimer || stale || target < room.startAt) {
-    if (room.lobbyTimer) clearTimeout(room.lobbyTimer);
-    room.startAt = target; room.startMode = 'auto';
-    room.lobbyTimer = setTimeout(() => startMatch(room, 'auto'), Math.max(50, delay));
-  }
-  broadcast(room, { t: 'lobby', startInMs: Math.max(0, room.startAt - Date.now()), players: roster(room) });
-}
-function maybeStart(room) {
-  if (room.status !== 'lobby') return;
-  if (room.code === 'main') { scheduleAuto(room); return; }
-  broadcast(room, { t: 'lobby', startInMs: 0, players: roster(room) });
-}
-
-function endIfDone(room) {
-  if (room.status !== 'active') return;
-  const _srvBR = !!room.bots;
-  const _end = _srvBR ? ((aliveReal(room) + aliveBots(room)) <= 3 || aliveReal(room) <= 0) : (aliveReal(room) <= 1);
-  if (_end) {
-    room.status = 'ended';
-    try { clearEnemySim(room); } catch (e) { /* */ }
-    try { clearBots(room); } catch (e) { /* */ }
-    // Выжившие (топ-3) не умирали -> place=0. Назначаем им места 1..k по киллам,
-    // иначе при сплите приза каждый получил бы place=1 (50%) = переплата пула.
-    const _alive = [...room.players.values()].filter((p) => p.inMatch && p.alive).sort((a, b) => (b.kills || 0) - (a.kills || 0));
-    _alive.forEach((p, i) => { p.place = i + 1; });
-    const ranked = [...room.players.values()].filter((p) => p.inMatch).sort((a, b) => (b.alive - a.alive) || (a.place - b.place));
-    const results = ranked.map((r, i) => ({ pid: r.pid, name: r.name, place: i + 1 }));
-    try { accrueClanScores(room); } catch (e) { console.error('[mp] accrueClanScores', e && e.message); }
-    let replayId = null;
-    if (room.replay && room.replay.frames.length > 5) {
-      replayId = room.replay.id;
-      replays.set(replayId, { id: replayId, roster: room.replay.roster, results, frames: room.replay.frames, at: Date.now() });
-      while (replays.size > REPLAY_KEEP) { const k = replays.keys().next().value; replays.delete(k); }
-    }
-    room.replay = null;
-    for (const p of room.players.values()) send(p.ws, { t: 'end', results, coins: getBal(p.id), replayId });
-    console.log('[mp] END ' + room.code);
-    if (VOICE_URL && room.matchId) { fetch(VOICE_URL + '/end?match=' + room.matchId).catch(() => {}); room.matchId = null; room.voiceLink = null; }
-    if (room.endResetTimer) clearTimeout(room.endResetTimer);
-    room.endResetTimer = setTimeout(() => { if (room.instance) { rooms.delete(room.code); console.log('[mp] instance ' + room.code + ' removed after end'); return; } resetRoom(room); broadcast(room, poolMsg(room)); broadcast(room, { t: 'lobby', startInMs: 0, players: roster(room) }); }, END_RESET_MS);
-  }
-}
-
 // ===================== КОРОЛЕВСТВА (закрытый прототип общего мира) =====================
 // Общий персистентный мир: сетка тайлов-территорий, постройка/апгрейд замков, набеги между
 // лордами. Доступ ТОЛЬКО по allowlist (Олег + Заря) — сервер авторитетно гейтит все запросы.
@@ -486,7 +46,6 @@ const KG_NO_DEV = process.env.KINGDOMS_NO_DEV === '1';
 const KG_ALLOW = KG_NO_DEV ? [] : String(process.env.KINGDOMS_ALLOW || '446223925').split(',').map(s => s.trim()).filter(Boolean);
 const KG_W = 7, KG_H = 7, KG_MAXLVL = 5;
 const KG_RAID_CD = 20000;   // CE-NOGOLD2: прототип клеток без валюты (действия claim/build/upgrade/raid выключены)
-function kgUpgradeCost(l) { return (l + 1) * 400; }
 // ЗБТ: KG_ALLOW — разработчики (им всё). Игроки ЗБТ — список zbt-players.json рядом с данными (перечитывается сам,
 // без перезапуска) + env KINGDOMS_PLAYERS. Игрок только играет: без «Моделей», без бесплатного, без покупки земли.
 const KG_PLAYERS_ENV = String(process.env.KINGDOMS_PLAYERS || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -693,6 +252,24 @@ const kgNum = (v, lim = 1e6) => { const n = Number(v); return Number.isFinite(n)
 // Теперь: индекс онлайн-игроков + радиус видимости + потолок ближайших.
 const KG_VIEW_R = 900, KG_VIEW_MAX = 60;
 const kgOnlineIds = new Set();
+// PVP-FALL 25.12: павший лорд не стоит в мире и удары по нему (и по питомцу) не проходят. p.down — поза «пал» (hp 0 или гибель записана, а новой позы нет).
+const kgFellAt = new Map(), kgPendAt = new Map(), PVP_FELL_MS = 2000, PVP_FELL_GAP = 10000, KG_FL_MS = 60000, KG_PEND_MS = 20000;
+function kgFell(id) {
+  id = String(id); const p = kgLoad().players[id], now = Date.now();
+  if (now - (kgFellAt.get(id) || 0) < PVP_FELL_GAP) return;   // строку гибели шлёт клиент: подделкой каждой позой неуязвимым не стать
+  if (p) p.down = 1;
+  if (kgFellAt.size > 5000) kgFellAt.clear();
+  kgFellAt.set(id, now);
+  kgHitQ.delete(id);   // недошедшие удары не догоняют возродившегося на базе
+}
+/** Гибель без игрока (СТАНД) клиент ещё не принял: первые позы идут со старого места — не показываем их (не дольше KG_PEND_MS) и один раз разрешаем прыжок домой. */
+function kgFellPending(id) {
+  const r = twinFsr(id).fsr;
+  if (!r || !r.died) return false;
+  let x = kgPendAt.get(id);
+  if (!x || x.k !== r.k) { if (kgPendAt.size > 5000) kgPendAt.clear(); kgPendAt.set(id, x = { k: r.k, at: Date.now() }); hbPermit(id, 'stay-death', 30000); }
+  return Date.now() - x.at < KG_PEND_MS;
+}
 const kgAllowAt = new Map(), kgAllowBack = new Map();   // PVP4 20.11: когда лорд слал allow; сохранённый список — вернуть клиенту (alw)
 const kgVsSaved = new Map();   // SHIPSYNC: что уже записано на диск о судне лорда
 /** BRAIN-1b W-7: купол из позы принимается, только если (1) это тот же купол, что уже стоит; (2) купол новичка — не дальше KG_DOME_AR
@@ -770,6 +347,7 @@ function kgPose(id, name, x, z, yaw, d) {
     p.ft = (ft && typeof ft === 'object' && Array.isArray(ft.d) && ft.d.length === 3 && ft.d.every((v) => Number.isFinite(Number(v))))
       ? { d: ft.d.map((v) => Math.round(kgNum(v, 1e4) * 100) / 100), l: ft.l ? String(ft.l).slice(0, 20) : '', at: Date.now() } : null;
     // Дрон 29.09 (PvP): здоровье лорда — видно атакующему.
+    p.down = d.hp !== undefined && Number(d.hp) <= 0 ? 1 : 0;   // PVP-FALL
     p.hp = Math.max(0, Math.round(kgNum(d.hp, 1e5))); p.mhp = Math.max(1, Math.round(kgNum(d.mhp, 1e5)) || 1);
     if (d.pw && typeof d.pw === 'object') { const w = d.pw; p.a = Math.max(1, Math.round(kgNum(w.a, 1e5))); p.pa = Math.max(1, Math.round(kgNum(w.pa, 1e5))); p.fi = Math.max(0.2, Math.min(5, kgNum(w.fi, 5))); p.df = Math.max(0, Math.round(kgNum(w.df, 1e5))); sgcPw(id, p); }   // Дрон 08.11: сила лорда — его двойнику для боя (twin.mjs)
     p.fv = d.fv && nlMod && nlMod.nlFerryOn && nlMod.nlFerryOn(id) ? 1 : 0;   // Claude 16.10 (паром): «на пароме» — только по записи сервера о рейсе (проверка скорости позы в квестах его пропускает)
@@ -807,6 +385,7 @@ function kgOthers(id, from, eye) {
     const p = w.players[pid];
     if (!p || !p.seen || now - p.seen > KG_ONLINE_MS) { kgOnlineIds.delete(pid); continue; }
     if (pid === String(id)) continue;
+    if (p.down) continue;   // PVP-FALL: павший (и его питомец, телега) из мира убран — остаётся только тело
     if (me && ((p.cf || 0) > 0 || (me.cf || 0) > 0)) continue;   // Дрон 07.11: пещера личная — в пещере не видно других лордов и тебя не видно (было: лорды своего этажа)
     let d2 = 0;
     if (my && p.y != null) {
@@ -820,6 +399,7 @@ function kgOthers(id, from, eye) {
   for (const [, pid] of near) {
     const p = w.players[pid];
     const o = { id: String(pid), name: p.name || 'Лорд', x: p.x || 0, z: p.z || 0, yaw: p.yaw || 0 };
+    { const fl = kgFellAt.get(String(pid)); if (fl && now - fl < KG_FL_MS) o.fl = fl; }   // PVP-FALL: клиент пересоздаёт аватар — без прежнего прогноза ХП и цели
     if (p.y != null) { o.pt = p.seen; o.pa = now - p.seen; o.y = p.y; o.f = p.f || [0, 0, 1]; o.m = p.m || ''; o.shotAgo = Math.round((now - (p.shotAt || 0)) / 1000); o.allow = p.allow || []; o.h = p.h || null; if (p.wg) o.wg = p.wg; o.hp = p.hp; o.mhp = p.mhp; if (p.g) o.g = p.g; if (p.ft && now - p.ft.at < 3000) o.ft = { d: p.ft.d, l: p.ft.l }; if (p.sh && p.sh.length) { const sh = p.sh.filter((s) => now - s.at < 3000).map((s) => s.s); if (sh.length) o.sh = sh; } }
     { const sy = kgSayMap.get(String(pid)); if (sy) { if (sy.until > now) o.say = sy.t; else kgSayMap.delete(String(pid)); } }   // Олег 13.10 (26): «Письмо»
     out.push(o);
@@ -1329,6 +909,7 @@ function pvpDomed(vd, from, to, rev, nft, w) {
 function pvpWhy(w, from, A, to, k, nft, now) {
   const V = w.players[to];
   if (!V || V.y == null || !V.seen || now - V.seen > KG_ONLINE_MS) return 'жертвы нет в мире';
+  if (V.down || now - (kgFellAt.get(String(to)) || 0) < PVP_FELL_MS) return 'жертва пала';   // PVP-FALL: ни по лорду, ни по питомцу
   if ((V.cf || 0) !== (A.cf || 0)) return 'разные пещеры';
   const dist = Math.hypot((V.x || 0) - (A.x || 0), (V.y || 0) - (A.y || 0), (V.z || 0) - (A.z || 0));
   if (dist > PVP_SEE_R) return 'далеко ' + Math.round(dist) + ' м';
@@ -1439,6 +1020,7 @@ function kgDeaths(id, list, srv) {   // BRAIN-1b: srv — гибель запи�
     { const sd = x && x.tw ? 0 : twinStayDk(id); if (sd && k !== sd && Math.abs(k - sd) < 3 * 60_000) continue; }   // STAND 24.11: сервер уже записал гибель стоявшего лорда — клиентская за тот же бой не вторая
     me.dk.push(k); if (me.dk.length > 30) me.dk.shift();
     ch = true;
+    kgFell(id);   // PVP-FALL: в том числе когда игра свёрнута (поза не обновляется, а гибель пришла)
     const by = String((x && x.by) || ''), hk = String(id) + '|' + by;
     const at = by && by !== String(id) ? kgHitAt.get(hk) : 0;
     if (x && x.tw) {   // Дрон 01.11: пал двойник — убийце в «Убил двойников» (kt), не в PvP; лорду смерть не пишется
@@ -1749,7 +1331,7 @@ function kgSurmag(dmg, id) {
 // (m.who), и каждому отвечаем числом участников: клиент делит добычу на него. Убитый помнится, пока не возродится
 // (у каждого вида своё время), — зашедший позже видит тело, а не живого. Ответ — только изменения после mbv клиента.
 const KG_MOB_RESP = { w: 900000, m: 900000, l: 900000, n: 600000, e: 900000, b: 360000 };   // Дрон 08.11: монстры материков встают через 15 мин (n — нафты Кагуна, как было)   // COOP-BEAR 24.12: b — медведи, тело лежит до возрождения (6 мин)
-const kgMobs = new Map(); let kgMobF = Date.now(), kgMobU = 0;
+const kgMobs = new Map(); let kgMobF = Date.now(), kgMobU = Date.now();   // SYNC-2512: версия изменений не начинается с нуля после перезапуска — клиенты со старым mbv получают всё
 /** CE-CROWN: общий монстр key убит и id его бил — true; жив или не бил — false; записи нет — null. */
 function kgMobDeadFor(key, id) { const m = kgMobs.get(String(key)); if (!m) return null; if (!m.dead) return false; return m.who.includes(String(id)); }
 /** BRAIN-0 E2 (07.12.2026): вид зверя из записи боя (так его назвал клиент в ударах mb), '' — записи нет. */
@@ -1835,6 +1417,9 @@ function kgMobHits(list, id, since) {
 // монстра там же. Ведущий пропал на 1.5 с — монстра подхватывает следующий.
 const KG_MP_TTL = 1500, KG_MP_R = 420;
 const kgMpFight = (m) => m === 'chase' || m === 'attack' || m === 'charge' || m === 'grab';   // MOB-OWN 17.12   // COOP-BEAR 24.12: рывок и хватка медведя — тоже бой
+// SYNC-2512 (MOB-OWN): боевые режимы Мораков, Люминов, нафтов и орлов (по первой букве ключа) — как в их файлах клиента.
+const KG_MP_FIGHT2 = { m: ['scream', 'leap', 'pounce', 'spit'], l: ['scream'], n: ['rise', 'dive'], e: ['stalk', 'dive', 'strike', 'hover', 'latch', 'climb'] };
+const kgMpFightK = (k, m) => kgMpFight(m) || !!KG_MP_FIGHT2[k[0]]?.includes(m);
 const kgMobPos = new Map();   // ключ → { o: id ведущего, at, s: [dx,dy,dz, fx,fy,fz, режим, скорость, подъём] }
 function kgMobPose(list, id, d) {
   const now = Date.now(); id = String(id);
@@ -1843,7 +1428,7 @@ function kgMobPose(list, id, d) {
     const k = String(r[0] || '').slice(0, 16);
     if (!k) continue;
     const e = kgMobPos.get(k);
-    if (e && e.o !== id && now - e.at < KG_MP_TTL && !(kgMpFight(r[7]) && !kgMpFight(e.s[6]))) continue;   // уже ведёт другой   // MOB-OWN 17.12: ведущего без боя (возврат, маршрут) перебивает тот, с кем зверь дерётся
+    if (e && e.o !== id && now - e.at < KG_MP_TTL && !(kgMpFightK(k, r[7]) && !kgMpFightK(k, e.s[6]))) continue;   // уже ведёт другой   // MOB-OWN 17.12: ведущего без боя (возврат, маршрут) перебивает тот, с кем зверь дерётся
     const s = r.slice(1, 10).map((v, i) => i === 6 ? String(v).slice(0, 8) : Math.round(Number(v) || 0));
     kgMobPos.set(k, { o: id, at: now, s });
   }
@@ -1855,7 +1440,7 @@ function kgMobPose(list, id, d) {
     const s = e.s, ml = Math.hypot(s[0], s[1], s[2]) || 1;
     const cos = (px * s[0] + py * s[1] + pz * s[2]) / (pl * ml);
     if (cos < Math.cos(KG_MP_R / 2400)) continue;
-    out.push([k, ...s]);
+    out.push([k, ...s, now - e.at]);   // SYNC-2512: 11-й элемент — возраст точки, мс (старый клиент лишнее не читает)
     if (out.length >= 40) break;
   }
   return out;
@@ -1863,7 +1448,7 @@ function kgMobPose(list, id, d) {
 function kgTakeInbox(id) { const q = kgInbox.get(String(id)); if (!q || !q.length) return []; kgInbox.delete(String(id)); return q; }
 // Гектары планеты (Олег 29.09): владельцы участков { [pid]: { o, n, ts, price } } + версия landV.
 // Геометрию/цену считает клиент детерминированно; сервер держит владение и не даёт купить дешевле 1 млрд.
-const KG_LAND_N = 320, KG_LAND_MIN = 1e9, KG_LAND_MAX = 2e10;
+const KG_LAND_N = 320;
 function kgLand() { const w = kgLoad(); if (!w.land || typeof w.land !== 'object') w.land = {}; if (!Number.isFinite(w.landV)) w.landV = 1; return w; }
 function kgLandView() { const w = kgLand(); const tx = w.landTax || {}; const out = {}; for (const k in w.land) { const r = w.land[k]; out[k] = { o: r.o, n: (w.players[r.o] && w.players[r.o].name) || r.n || 'Лорд', ...(tx[k] ? { t: tx[k] } : {}) }; } return { land: out, landV: w.landV }; }
 // Дрон 04.10: налог с дохода чужих ратуш на участке. Ничья земля — земля короля, 10%; владелец ставит свои 1–50%.
@@ -2014,35 +1599,11 @@ function kgLandTaxGot(own, n, king) {
   else { if (!w.taxGot || typeof w.taxGot !== 'object') w.taxGot = {}; const g = w.taxGot[own] || (w.taxGot[own] = {}); g.gold = (g.gold || 0) + n; }
   kgSave();
 }
-async function kgLandBuy(id, name, pid, price) {
-  const w = kgLand(); pid = Math.floor(Number(pid)); price = Math.floor(Number(price));
-  if (!(pid >= 0 && pid < KG_LAND_N)) return { ok: false, error: 'bad_parcel' };
-  if (!(price >= KG_LAND_MIN && price <= KG_LAND_MAX)) return { ok: false, error: 'bad_price' };
-  if (w.land[pid]) return { ok: false, error: 'taken' };
-  let bal;
-  // Стейдж (ECONOMY=0) — тестовая покупка без списания, как бесплатный магазин стейджа.
-  if (ECONOMY) {
-    const r = await chargeEntry(id, price, 'kw_land_' + pid);
-    if (!r.ok) return { ok: false, error: r.err || 'insufficient_gold', bal: r.bal };
-    bal = r.bal;
-    if (w.land[pid]) { await credit(id, price, 'kw_land_refund'); return { ok: false, error: 'taken' }; }
-  }
-  w.land[pid] = { o: String(id), n: String(name || 'Лорд').slice(0, 24), ts: Date.now(), price };
-  w.landV++; kgSave();
-  return { ok: true, bal };
-}
 function kgAccrue(id) {
   const w = kgLoad(); const p = w.players[id]; if (!p) return;
   const now = Date.now(); const dtMin = (now - (p.ts || now)) / 60000;
   if (dtMin > 0) { p.ts = now; kgSave(); }
 }
-function kgAdj(idx) {
-  const x = idx % KG_W, y = (idx / KG_W) | 0; const out = [];
-  if (x > 0) out.push(idx - 1); if (x < KG_W - 1) out.push(idx + 1);
-  if (y > 0) out.push(idx - KG_W); if (y < KG_H - 1) out.push(idx + KG_W);
-  return out;
-}
-function kgOwnsAny(id) { return kgLoad().tiles.some(t => t.o != null && String(t.o) === String(id)); }
 // Постройки для клиента: ничего (версия совпала) / только изменения (журнал) / полный список.
 function kgBuildsPart(w, bv) {
   const cur = Number(w.buildsV) || 0, have = bv == null || bv === '' ? NaN : Number(bv);
@@ -2066,200 +1627,6 @@ function kgSnapshot(id, bv) {
     ...kgBuildsPart(w, bv),
     costs: { claim: 0, build: 0, raid: 0, upgradeBase: 0 },
   };
-}
-function kgAct(id, name, action, tileRaw) {
-  return { ok: false, error: 'proto_off' };   // CE-NOGOLD2: прототип клеток 7x7 был на отдельной валюте, её больше нет; действия выключены
-  // eslint-disable-next-line no-unreachable
-  const w = kgLoad(); kgAccrue(id); const p = kgPlayer(id, name);
-  const idx = Number(tileRaw);
-  if (!(idx >= 0 && idx < w.tiles.length)) return { ok: false, error: 'bad_tile' };
-  const t = w.tiles[idx];
-  const mine = t.o != null && String(t.o) === String(id);
-  if (action === 'claim') {
-    if (t.o != null) return { ok: false, error: mine ? 'already_yours' : 'occupied' };
-    const first = !kgOwnsAny(id);
-    if (!first && !kgAdj(idx).some(i => w.tiles[i].o != null && String(w.tiles[i].o) === String(id))) return { ok: false, error: 'not_adjacent' };
-    t.o = String(id); t.l = 0; t.n = p.name; kgSave();
-    return { ok: true, msg: 'Территория присоединена к твоему королевству.' };
-  }
-  if (action === 'build') {
-    if (!mine) return { ok: false, error: 'not_yours' };
-    if (t.l >= 1) return { ok: false, error: 'has_castle' };
-    t.l = 1; kgSave();
-    return { ok: true, msg: 'Замок построен (ур. 1).' };
-  }
-  if (action === 'upgrade') {
-    if (!mine) return { ok: false, error: 'not_yours' };
-    if (t.l < 1) return { ok: false, error: 'no_castle' };
-    if (t.l >= KG_MAXLVL) return { ok: false, error: 'max_level' };
-    t.l += 1; kgSave();
-    return { ok: true, msg: 'Замок улучшен до ур. ' + t.l + '.' };
-  }
-  if (action === 'raid') {
-    if (mine) return { ok: false, error: 'own_tile' };
-    if (t.o == null) return { ok: false, error: 'empty' };
-    if (Date.now() - (p.raidTs || 0) < KG_RAID_CD) return { ok: false, error: 'cooldown' };
-    const adjMine = kgAdj(idx).filter(i => w.tiles[i].o != null && String(w.tiles[i].o) === String(id));
-    if (!adjMine.length) return { ok: false, error: 'not_adjacent' };
-    p.raidTs = Date.now();
-    const atk = adjMine.reduce((mx, i) => Math.max(mx, w.tiles[i].l), 0) + 1 + Math.random() * 2;
-    const def = t.l + Math.random() * 2;
-    const defenderId = t.o;
-    if (atk > def) {
-      if (defenderId != null) kgAccrue(defenderId); // добираем доход прежнему владельцу до потери
-      const loot = 0;
-      t.o = String(id); t.l = Math.max(0, t.l - 1); t.n = p.name; kgSave();
-      return { ok: true, win: true, msg: 'Набег успешен! Территория захвачена, добыча +' + loot + ' 🪙.' };
-    }
-    if (t.l > 0) t.l = Math.max(0, t.l - 1); // защитники устояли, но стены повреждены
-    kgSave();
-    return { ok: true, win: false, msg: 'Набег отбит. Стены врага повреждены.' };
-  }
-  return { ok: false, error: 'bad_action' };
-}
-// =======================================================================================
-
-// --- Gold topup crediting: "Survivors topup" TON -> gold, idempotent by tx hash. ---
-const GOLD_PER_TON = Number(process.env.GOLD_PER_TON || 1000000);
-let CV_API_RATE = process.env.CROWNVILLE_API || '';
-while (CV_API_RATE.endsWith('/')) CV_API_RATE = CV_API_RATE.slice(0, -1);
-const RATE_CACHE_FILE = process.env.RATE_CACHE_FILE || '/data/gold-rate-cache.json';
-let rateCache = { goldPerTon: 0 };
-try { rateCache = JSON.parse(fs.readFileSync(RATE_CACHE_FILE, 'utf8')) || { goldPerTon: 0 }; } catch (_) {}
-async function currentGoldPerTon() {
-  if (CV_API_RATE) {
-    try {
-      const r = await fetch(CV_API_RATE + '/gold-rate');
-      const j = await r.json();
-      if (j && j.ok && Number(j.goldPerTon) > 0) {
-        rateCache = { goldPerTon: Number(j.goldPerTon), ts: Date.now() };
-        try { fs.writeFileSync(RATE_CACHE_FILE, JSON.stringify(rateCache)); } catch (_) {}
-        return rateCache.goldPerTon;
-      }
-    } catch (_) {}
-  }
-  if (Number(rateCache.goldPerTon) > 0) return rateCache.goldPerTon;
-  return GOLD_PER_TON;
-}
-const TOPUP_LEDGER_FILE = process.env.TOPUP_LEDGER_FILE || '/data/topup-ledger.json';
-const TONCENTER_KEY = process.env.TONCENTER_API_KEY || '';
-let topupSeen = {};
-try { topupSeen = JSON.parse(fs.readFileSync(TOPUP_LEDGER_FILE, 'utf8')) || {}; } catch (_) { topupSeen = {}; }
-function topupSave() { try { fs.writeFileSync(TOPUP_LEDGER_FILE, JSON.stringify(topupSeen)); } catch (_) {} }
-const TOPUP_RX = /Crownville Survivors topup\. Buyer\s+(?:@\S+\s+)?(\d+)\./;
-async function tcGet(url) {
-  for (let a = 0; a < 4; a++) {
-    try {
-      const u = url + (TONCENTER_KEY ? '&api_key=' + TONCENTER_KEY : '');
-      const r = await fetch(u);
-      if (r.status === 429) { await new Promise((x) => setTimeout(x, 1500 * (a + 1))); continue; }
-      return await r.json();
-    } catch (_) { await new Promise((x) => setTimeout(x, 1000 * (a + 1))); }
-  }
-  return null;
-}
-async function pollGoldTopups() {
-  try {
-    let lt = '', hash = '';
-    for (let page = 0; page < 6; page++) {
-      let url = 'https://toncenter.com/api/v2/getTransactions?address=' + encodeURIComponent(P2P_PRESALE_ADDR) + '&limit=50&archival=true';
-      if (lt && hash) url += '&lt=' + encodeURIComponent(lt) + '&hash=' + encodeURIComponent(hash);
-      const j = await tcGet(url);
-      const list = (j && j.ok && Array.isArray(j.result)) ? j.result : [];
-      if (!list.length) break;
-      let touched = false;
-      for (const tx of list) {
-        const txh = String((tx && tx.transaction_id && tx.transaction_id.hash) || '');
-        if (!txh || topupSeen[txh]) continue;
-        const msg = (tx && tx.in_msg && tx.in_msg.message) || '';
-        const m = msg.match(TOPUP_RX);
-        if (!m) continue;
-        const buyerId = m[1];
-        const tonVal = (Number(tx.in_msg && tx.in_msg.value) || 0) / 1e9;
-        if (!(tonVal > 0)) { topupSeen[txh] = true; touched = true; continue; }
-        const gpt = await currentGoldPerTon();
-        const gold = Math.round(tonVal * gpt);
-        try {
-          const r = await adjustGold(buyerId, gold, 'Survivors topup ' + tonVal.toFixed(3) + ' TON');
-          if (r && r.ok) {
-            coins[buyerId] = r.gold; coinsDirty = true;
-            topupSeen[txh] = true; touched = true;
-            console.log('[mp] TOPUP +' + gold + ' gold -> ' + buyerId + ' (' + tonVal.toFixed(3) + ' TON, bal ' + r.gold + ', tx ' + txh.slice(0, 8) + ')');
-          } else { console.warn('[mp] topup credit not ok ' + buyerId + ' (retry next cycle)'); }
-        } catch (e) { console.warn('[mp] topup credit err ' + buyerId, e.message); }
-      }
-      if (touched) topupSave();
-      if (list.length < 50) break;
-      const last = list[list.length - 1]; lt = String((last.transaction_id && last.transaction_id.lt) || ''); hash = String((last.transaction_id && last.transaction_id.hash) || '');
-      if (!lt || !hash) break;
-    }
-  } catch (e) { console.warn('[mp] topup poll', e.message); }
-}
-// CE-NOGOLD2: опрос пополнений «TON -> голда» (наследие Survivors) выключен навсегда; игровая валюта мира только CROWN (crown-econ.mjs)
-
-const replays = new Map(); // id -> { id, roster, results, frames, at }
-const REPLAY_KEEP = 8;
-
-// ── CrownPay: голда за TON через токен CROWN (владелец, 11.09.2026). Только CROWNPAY_ALLOW.
-// Счёт выставляет хаб Crown Miner (комментарий «CP surv q<qid> #<tgid>»), за GRAM платформа
-// покупает CROWN на DeDust, 50% сжигает и зовёт наш /crownpay/fulfil → голда по курсу goldPerTon. ──
-const CROWNPAY_KEY = String(process.env.CROWNPAY_KEY || '');
-const CROWNPAY_ALLOW = new Set(String(process.env.CROWNPAY_ALLOW || '<ADMIN_TG_ID>').split(',').map((s) => s.trim()).filter(Boolean));
-const cpAllowed = (id) => CROWNPAY_ALLOW.has('*') || CROWNPAY_ALLOW.has(String(id));   // '*' = всем (раскатка 14.09)
-const CROWNPAY_HUB = String(process.env.CROWNPAY_HUB || 'https://test.crownville.online/cmapi').replace(/\/$/, '');
-const CROWNPAY_CALLBACK = String(process.env.CROWNPAY_CALLBACK || 'https://test.crownville.online/mp/crownpay/fulfil');
-const CROWNPAY_FILE = process.env.CROWNPAY_FILE || '/data/crownpay.json';
-let cpState = { pending: {}, done: {} };
-try { cpState = Object.assign(cpState, JSON.parse(fs.readFileSync(CROWNPAY_FILE, 'utf8'))); } catch (_) {}
-function cpSave() { try { fs.writeFileSync(CROWNPAY_FILE, JSON.stringify(cpState)); } catch (e) { console.warn('[crownpay] save', e.message); } }
-let cpRate = { v: 0, ts: 0 };
-async function cpGetRate() {
-  if (Date.now() - cpRate.ts < 60000 && cpRate.v > 0) return cpRate.v;
-  try { const r = await fetch(CROWNPAY_HUB + '/api/crownpay/rate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); const j = await r.json(); if (j && j.ok && Number(j.crownPerGram) > 0) cpRate = { v: Number(j.crownPerGram), ts: Date.now() }; }
-  catch (e) { console.warn('[crownpay] rate', e.message); }
-  return cpRate.v;
-}
-function cpReadBody(req) { return new Promise((resolve) => { let body = ''; req.on('data', (c) => { body += c; if (body.length > 8192) { try { req.destroy(); } catch (_) {} } }); req.on('end', () => { let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {} resolve(d); }); }); }
-function cpJson(res, code, obj) { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); }
-async function crownpayHttp(req, res) {
-  const u = new URL(req.url, 'http://x');
-  if (u.pathname === '/crownpay/info') {
-    const id = String(u.searchParams.get('id') || ''); const on = !!CROWNPAY_KEY && cpAllowed(id);
-    return cpJson(res, 200, { ok: true, enabled: on, rate: on ? await cpGetRate() : 0, goldPerTon: on ? await currentGoldPerTon() : 0 });
-  }
-  if (req.method === 'POST' && u.pathname === '/crownpay/quote') {
-    const d = await cpReadBody(req); const id = String(d.id || ''); const ton = +Number(d.ton || 0).toFixed(4); const pay = d.pay === 'crown' ? 'crown' : 'gram';
-    if (!CROWNPAY_KEY || !cpAllowed(id)) return cpJson(res, 403, { ok: false, error: 'crownpay_off' });
-    if (!(ton >= 0.1) || ton > 500) return cpJson(res, 400, { ok: false, error: 'bad_amount' });
-    try {
-      const r = await fetch(CROWNPAY_HUB + '/api/crownpay/quote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-crownpay-key': CROWNPAY_KEY }, body: JSON.stringify({ game: 'surv', uid: id, gram: ton, kind: 'topup', id: 'gold', title: 'Survivors: голда за ' + ton + ' TON', pay, wallet: String(d.wallet || ''), callback: CROWNPAY_CALLBACK }) });
-      const q = await r.json();
-      if (!q || !q.ok) return cpJson(res, 502, { ok: false, error: (q && q.error) || 'hub_failed', detail: q && q.detail });
-      cpState.pending[q.qid] = { uid: id, ton, crown: q.crown, pay, at: Date.now() }; cpSave();
-      console.log('[crownpay] счёт ' + q.qid + ' ' + id + ' голда за ' + ton + ' TON / ' + q.crown + ' CROWN (' + pay + ')');
-      return cpJson(res, 200, { ok: true, qid: q.qid, gram: ton, crown: q.crown, rate: q.rate, pay, to: q.to, amount: q.amount, payload: q.payload, comment: q.comment });
-    } catch (e) { return cpJson(res, 502, { ok: false, error: 'hub_unreachable', detail: e.message }); }
-  }
-  if (req.method === 'POST' && u.pathname === '/crownpay/fulfil') {
-    if (!CROWNPAY_KEY || String(req.headers['x-crownpay-key'] || '') !== CROWNPAY_KEY) return cpJson(res, 403, { ok: false, error: 'forbidden' });
-    const b = await cpReadBody(req); const qid = String(b.qid || ''), uid = String(b.uid || ''), ton = +Number(b.gram || 0).toFixed(4);
-    if (!qid || !/^\d{5,}$/.test(uid) || !(ton > 0)) return cpJson(res, 400, { ok: false, error: 'bad_body' });
-    if (cpState.done[qid]) return cpJson(res, 200, { ok: true, dup: true });
-    const gpt = await currentGoldPerTon(); const gold = Math.round(ton * gpt);
-    const r = await adjustGold(uid, gold, 'CrownPay topup ' + ton + ' TON', 'cp:' + qid);
-    if (!r || !r.ok) return cpJson(res, 502, { ok: false, error: (r && r.error) || 'gold_sync_failed' });   // хаб повторит через 30 с
-    coins[uid] = r.gold; coinsDirty = true;
-    cpState.done[qid] = { uid, ton, gold, crown: Number(b.crown) || 0, payIn: b.payIn, paid: b.paid, at: Date.now() }; delete cpState.pending[qid]; cpSave();
-    console.log('[crownpay] ✅ ' + uid + ' оплатил ' + b.paid + ' ' + String(b.payIn || '').toUpperCase() + ' по счёту ' + qid + ' → +' + gold + ' голды (bal ' + r.gold + ')');
-    return cpJson(res, 200, { ok: true, credited: gold, gold: r.gold });
-  }
-  if (u.pathname === '/crownpay/status') {
-    const qid = String(u.searchParams.get('qid') || ''); const d = cpState.done[qid];
-    if (d) return cpJson(res, 200, { ok: true, paid: true, gold: d.gold, balance: coins[d.uid] });
-    if (cpState.pending[qid]) return cpJson(res, 200, { ok: true, paid: false });
-    return cpJson(res, 404, { ok: false, error: 'unknown' });
-  }
-  return cpJson(res, 404, { ok: false, error: 'not_found' });
 }
 // ── Профиль игрока (Дрон 03.10): один аккаунт на всех устройствах. Прогресс, который клиент держал
 // в localStorage (покупки, экипировка, Открытый мир), хранится здесь по Telegram ID: /data/profiles/<id>.json.
@@ -2579,8 +1946,6 @@ const server = http.createServer(async function srvHandler(req, res) {
   if (nlMod && req.method === 'POST' && req.url && req.url.startsWith('/nl/')) { nlMod.nlHttp(req, res); return; }
   if (qMod && req.url && /^\/(q|quests|clan)\//.test(req.url)) { qMod.qHttp(req, res); return; }   // Джарвис 17.10 (квесты): /q/*, /clan/*
   if (req.method === 'POST' && req.url === '/profile/sync') { profileHttp(req, res); return; }
-  if (req.url && req.url.startsWith('/crownpay/')) { res.writeHead(410, { 'content-type': 'application/json' }); res.end('{"ok":false,"error":"gone"}'); return; }   // CE-NOGOLD2: CrownPay «голда за TON» закрыт
-  if (false && req.url && req.url.startsWith('/crownpay/')) { crownpayHttp(req, res).catch((e) => { try { cpJson(res, 500, { ok: false, error: e.message }); } catch (_) {} }); return; }
   // ЗБТ: кто этот id — разработчик, игрок или посторонний (клиент решает, что показать; сервер гейтит сам).
   if (req.url && req.url.startsWith('/kingdoms/access')) {
     let id = ''; try { id = String(new URL(req.url, 'http://x').searchParams.get('id') || ''); } catch (_) {}
@@ -2627,6 +1992,7 @@ const server = http.createServer(async function srvHandler(req, res) {
       if (d.bd) { try { twinBears(d.bd); } catch (_) {} }   // BEAR-TW 25.11: логова медведей — двойники охотятся и на медведей   // Дрон 01.11: зоны Острова Нубов — для двойников на острове
       kgAllowBack.delete(id);
       if (!d.hid) { try { hbGate(id, d, { tpRent }, kgLoad().players[id]); } catch (e) { console.error('[hero-brain] pose', e && e.message); } kgPose(id, String(d.name || '').slice(0, 24), d.x, d.z, d.yaw, d); }   // BRAIN-1a «Путь мозга»: без разрешения лорд остаётся там, где его видел мир   // STAND 24.11: свёрнут и за него стоит сервер — его жизни и поза серверные
+      if (!d.hid && d.y != null && kgFellPending(id)) { const fp = kgLoad().players[id]; if (fp) fp.down = 1; }   // PVP-FALL
       const planet = d.y != null;
       let hRej = null; if (planet) { try { hRej = kgHits(id, String(d.name || ''), d.hits); } catch (e) { console.error('[pvp] pose', e && e.message); } }   // PVP5: отказы — нападающему (hr)
       const qv = planet && qMod ? qMod.onPose(id, d) : 0;   // Джарвис 17.10 (квесты): зоны, ночь, рейс; q — версия журнала
@@ -2810,30 +2176,8 @@ const server = http.createServer(async function srvHandler(req, res) {
         res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...r, ...kgLandView() })); return;
       }
       // С Новыми Землями земля покупается только через /nl (за CROWN, с подписью Telegram).
-      if (nlMod) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'use_nl', ...kgLandView() })); return; }
-      const name = String(d.name || '').slice(0, 24);
-      kgPlayer(id, name);
-      let r; try { r = d.op === 'buy' ? await kgLandBuy(id, name, d.p, d.price) : { ok: false, error: 'bad_op' }; } catch (e) { r = { ok: false, error: 'server' }; }
-      console.log('[mp] LAND ' + String(d.op) + ' p=' + d.p + ' by "' + id + '" price=' + d.price + ' -> ' + (r.ok ? 'ok' : 'fail ' + r.error));
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...r, ...kgLandView() }));
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: nlMod ? 'use_nl' : 'bad_op', ...kgLandView() }));
     } catch (_jv) { console.error('[mp] LAND', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // Королевства: действие лорда (claim/build/upgrade/raid). Тело { id, name, action, tile }.
-  if (req.method === 'POST' && req.url === '/kingdoms/act') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      if (!jvPrim(d.id) || !jvPrim(d.name) || !jvPrim(d.action) || !jvPrim(d.tile)) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'bad_type' })); return; }   // Джарвис 18.10 (дыры): поля тела — простые типы, не объекты
-      const id = String(d.id || '');
-      if (!kgAllowed(id)) { res.writeHead(403, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'forbidden' })); return; }
-      const r = kgAct(id, String(d.name || '').slice(0, 24), String(d.action || ''), d.tile);
-      console.log('[mp] KINGDOMS ' + String(d.action || '') + ' id="' + id + '" tile=' + d.tile + ' -> ' + (r.ok ? 'ok' : 'fail ' + r.error));
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...r, state: kgSnapshot(id) }));
-    } catch (_jv) { console.error('[mp] act', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
     });
     return;
   }
@@ -2901,409 +2245,6 @@ const server = http.createServer(async function srvHandler(req, res) {
     });
     return;
   }
-  if (req.url && req.url.startsWith('/replay/')) {
-    const id = decodeURIComponent(req.url.slice('/replay/'.length));
-    let r = replays.get(id);
-    if (!r) { for (const rm of rooms.values()) { if (rm.replay && rm.replay.id === id) { r = { id, roster: rm.replay.roster, results: [], frames: rm.replay.frames, live: true }; break; } } }
-    if (!r) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'not_found' })); return; }
-    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(r)); return;
-  }
-  if (req.url === '/tourney/leaderboard') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(clanBoard())); return; }
-  if (req.url && req.url.startsWith('/balance/')) { const id = decodeURIComponent(req.url.slice('/balance/'.length)); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id, coins: (ce && ce.on(id)) ? ce.nlCents(id) : 0, entry: ENTRY, economy: ECONOMY })); return; }   // CE-NOGOLD2: баланс = счёт CROWN (якорные центы), а не монеты coins.json
-  // Текущее состояние P2P-рынка: цена, коридор держит маркет-мейкер, комиссия 1%.
-  if (req.url === '/p2p/market') { p2pEnsureMMQuotes(); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(p2pMarketInfo())); return; }
-  // Стакан открытых ордеров (очередь заявок). ?me=<id> помечает свои ордера флагом mine.
-  if (req.url && req.url.startsWith('/p2p/orders')) {
-    let me = ''; try { me = String(new URL(req.url, 'http://x').searchParams.get('me') || ''); } catch (_) {}
-    p2pEnsureMMQuotes(); // подставляем/освежаем котировки ММ, держащие коридор
-    const orders = p2pOpenOrders(me);
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ orders, count: orders.length, market: p2pMarketInfo() }));
-    return;
-  }
-  // Внутренний (игровой) TON-баланс игрока. ?id=<id>. Подтягивает ончейн-депозиты во внутр. баланс.
-  if (req.url && req.url.startsWith('/p2p/ton')) {
-    let id = ''; try { id = String(new URL(req.url, 'http://x').searchParams.get('id') || ''); } catch (_) {}
-    let bal = 0; try { bal = await tonSync(id); } catch (_) { bal = tonBalOf(id); }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ id, ton: bal }));
-    return;
-  }
-  // Покупка товара в Оружейной за голду: списываем цену с баланса (при SYNC — из Crownville).
-  // Тело JSON: { id, item, price }. Возвращает { ok, bal, error }.
-  if (req.method === 'POST' && req.url === '/buy') { res.writeHead(410, { 'content-type': 'application/json' }); res.end('{"ok":false,"error":"gone"}'); return; }   // CE-NOGOLD2: покупка за монеты Survivors закрыта, в мире всё через crown-econ
-  if (false && req.method === 'POST' && req.url === '/buy') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', async () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      const id = String(d.id || '');
-      const item = String(d.item || '').slice(0, 64);
-      const price = Math.floor(Number(d.price) || 0);
-      if (!id || !item || !(price > 0) || price > 1e12) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'bad_request' })); return; }
-      let r; try { r = await chargeEntry(id, price, 'survivors_shop'); } catch (_) { r = { ok: false, bal: 0, err: 'server' }; }
-      console.log('[mp] BUY ' + item + ' by "' + id + '" price=' + price + ' -> ' + (r.ok ? 'ok bal=' + r.bal : 'fail ' + (r.err || 'insufficient')));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: !!r.ok, bal: r.bal, error: r.ok ? undefined : (r.err || 'insufficient_gold') }));
-    } catch (_jv) { console.error('[mp] buy', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // P2P-рынок: заявка на продажу голды за TON. Тело { id, amount, addr }.
-  // Голду НЕ списываем — выплату TON и списание голды проводит владелец при сеттле.
-  if (!P2P_ENABLED && req.method === 'POST' && req.url && req.url.startsWith('/p2p/')) { res.writeHead(410, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'p2p_disabled' })); return; }
-  if (req.method === 'POST' && req.url === '/p2p/sell') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', async () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      const id = String(d.id || '');
-      const amount = Math.floor(Number(d.amount) || 0);
-      const addr = String(d.addr || '').slice(0, 80);
-      if (!id || !addr || !(amount > 0) || amount > 1e12) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'bad_request' })); return; }
-      // Резервируем (эскроу) голду сразу при создании ордера: списываем с баланса,
-      // чтобы нельзя было продать голду, которой нет, и чтобы списание было видно игроку.
-      // Возврат — при отмене ордера (/p2p/cancel). Реальный TON по-прежнему платится вручную.
-      const charge = await chargeEntry(id, amount, 'survivors_p2p_sell_hold');
-      if (!charge.ok) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'insufficient_gold', bal: charge.bal || 0 })); return; }
-      const bal = charge.bal; // новый баланс после резерва
-      // Цена ордера: своя (в коридоре ±20%) либо текущая рыночная + комиссия 1% с продавца.
-      const price = p2pOrderPrice(d.price);
-      const gross = amount * price;      // TON до комиссии
-      const fee = gross * P2P_FEE;       // комиссия 1% с продавца
-      const net = gross - fee;           // TON к выплате продавцу
-      const oid = p2pOid();
-      try { p2pOrders.push({ oid, id, amount, addr, price, gross, fee, net, side: 'sell', reserved: true, ts: Date.now(), status: 'pending' }); fs.writeFileSync(P2P_FILE, JSON.stringify(p2pOrders, null, 2)); } catch (_) {}
-      p2pNudge(-1); // продажа давит цену вниз (в пределах коридора)
-      console.log('[mp] P2P SELL order by "' + id + '" amount=' + amount + ' price=' + price + ' net=' + net + ' addr=' + addr + ' (pending, gold reserved, bal=' + bal + ')');
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, oid, bal, price, gross, fee, net, feeRate: P2P_FEE }));
-    } catch (_jv) { console.error('[mp] p2p/sell', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // P2P-рынок: заявка на ПОКУПКУ голды за TON. Тело { id, amount, addr }.
-  // Голду НЕ начисляем — оплату TON и зачисление голды проводит владелец при сеттле.
-  if (req.method === 'POST' && req.url === '/p2p/buy') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', async () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      const id = String(d.id || '');
-      const amount = Math.floor(Number(d.amount) || 0);
-      const addr = String(d.addr || '').slice(0, 80);
-      if (!id || !addr || !(amount > 0) || amount > 1e12) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'bad_request' })); return; }
-      // Цена ордера: своя (в коридоре ±20%) либо текущая рыночная + комиссия 1% с покупателя.
-      const price = p2pOrderPrice(d.price);
-      const gross = amount * price;      // TON за голду по курсу
-      const fee = gross * P2P_FEE;       // комиссия 1% с покупателя
-      const net = gross + fee;           // TON к оплате покупателем (с комиссией)
-      // Эскроу внутреннего TON: покупатель РЕЗЕРВИРУЕТ net при создании ордера (зеркало
-      // эскроу голды на sell). Иначе можно выставить buy-ордер без TON, и сеттл падал бы
-      // «у покупателя не хватает TON». Возврат — при отмене ордера (/p2p/cancel).
-      let bbal = 0; try { bbal = await tonSync(id); } catch (_) { bbal = tonBalOf(id); }
-      if (bbal < net - 1e-9 || !tonCharge(id, net)) {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'insufficient_ton', need: net, have: tonBalOf(id) }));
-        return;
-      }
-      const oid = p2pOid();
-      try { p2pOrders.push({ oid, id, amount, addr, price, gross, fee, net, side: 'buy', reserved: true, ts: Date.now(), status: 'pending' }); fs.writeFileSync(P2P_FILE, JSON.stringify(p2pOrders, null, 2)); } catch (_) {}
-      p2pNudge(1); // покупка толкает цену вверх (в пределах коридора)
-      console.log('[mp] P2P BUY order by "' + id + '" amount=' + amount + ' price=' + price + ' pay=' + net + ' addr=' + addr + ' (pending, TON reserved, ton=' + tonBalOf(id) + ')');
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, oid, price, gross, fee, net, feeRate: P2P_FEE, ton: tonBalOf(id) }));
-    } catch (_jv) { console.error('[mp] p2p/buy', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // P2P-рынок: отмена своего pending-ордера. Тело { id, oid }. TON не двигаем.
-  if (req.method === 'POST' && req.url === '/p2p/cancel') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', async () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      const id = String(d.id || '');
-      const oid = String(d.oid || '');
-      const o = p2pOrders.find((x) => x.oid === oid && String(x.id) === id && x.status === 'pending');
-      if (!o) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'not_found' })); return; }
-      o.status = 'cancelled'; o.cancelledTs = Date.now();
-      // Возврат эскроу: sell — зарезервированная голда, buy — зарезервированный внутр. TON.
-      let bal; let ton;
-      if (o.reserved && o.side === 'sell' && Number(o.amount) > 0) {
-        o.reserved = false;
-        try { bal = await credit(id, Math.floor(Number(o.amount)), 'survivors_p2p_sell_refund'); } catch (_) {}
-      } else if (o.reserved && o.side === 'buy' && Number(o.net) > 0) {
-        o.reserved = false;
-        ton = tonCredit(id, Number(o.net));
-      }
-      try { fs.writeFileSync(P2P_FILE, JSON.stringify(p2pOrders, null, 2)); } catch (_) {}
-      console.log('[mp] P2P CANCEL order ' + oid + ' by "' + id + '"' + (bal != null ? ' (gold refunded, bal=' + bal + ')' : '') + (ton != null ? ' (TON refunded, ton=' + ton + ')' : ''));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, bal, ton }));
-    } catch (_jv) { console.error('[mp] p2p/cancel', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // P2P-рынок: СЕТТЛ ордера по нажатию «Продать»/«Купить» на чужой карточке.
-  // Тело { id, oid }. id — тот, кто нажал: продавец (для buy-ордера) или покупатель (для sell).
-  // Двигаются ВНУТРЕННИЕ балансы: внутренний TON покупатель -> продавец, голда продавец -> покупатель.
-  // Реального вывода/перевода TON тут НЕТ (жёсткий стоп) — только игровой внутренний баланс.
-  if (req.method === 'POST' && req.url === '/p2p/settle') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 4096) { try { req.destroy(); } catch (_) {} } });
-    req.on('end', async () => {
-    try {   // Джарвис 18.10 (дыры): тело запроса обрабатываем в try — битый тип поля не роняет процесс мира
-      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_) {}
-      const actor = String(d.id || '');
-      const oid = String(d.oid || '');
-      const o = p2pOrders.find((x) => x.oid === oid && x.status === 'pending');
-      if (!actor || !o) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'not_found' })); return; }
-      if (String(o.id) === actor) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'own_order' })); return; }
-      // ММ-котировки НЕ сеттлятся: они создаются без эскроу (ни голды, ни внутр. TON),
-      // поэтому их сеттл рисовал бы актив из воздуха — MM-sell эмитировал голду покупателю
-      // (у ММ-продавца ничего не списывалось), MM-buy эмитировал внутр. TON продавцу.
-      // ММ существует лишь чтобы держать ценовой коридор в стакане. Реальная авто-торговля
-      // ММ со средствами владельца — отдельный этап (жёсткий стоп, нужно решение владельца).
-      if (o.mm) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'mm_order' })); return; }
-      const amount = Math.floor(Number(o.amount) || 0);
-      const price = Number(o.price) || 0;
-      if (!(amount > 0) || !(price > 0)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'bad_order' })); return; }
-      const gross = amount * price;
-      const fee = gross * P2P_FEE;
-      const buyerPays = gross + fee;   // покупатель платит цену + 1%
-      const sellerGets = gross - fee;  // продавец получает цену − 1% (комиссия 1% с каждой стороны)
-      const isBuyOrder = o.side === 'buy';
-      // Для buy-ордера покупает ВЛАДЕЛЕЦ ордера, а актор (нажавший «Продать») — продавец.
-      // Для sell-ордера продаёт владелец (голда в эскроу), а актор («Купить») — покупатель.
-      const buyer = isBuyOrder ? String(o.id) : actor;
-      const seller = isBuyOrder ? actor : String(o.id);
-      // 1) Внутренний TON покупателя.
-      //    Для buy-ордера TON УЖЕ зарезервирован при создании (эскроу) — повторно не проверяем/не списываем.
-      //    Для sell-ордера покупатель (актор) платит сейчас — подтягиваем депозиты и проверяем достаточность.
-      if (!isBuyOrder) {
-        let bbal = 0; try { bbal = await tonSync(buyer); } catch (_) { bbal = tonBalOf(buyer); }
-        if (bbal < buyerPays - 1e-9) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'buyer_insufficient_ton', need: buyerPays, have: bbal })); return; }
-      }
-      // 2) Голда продавца -> покупателю. Для sell-ордера голда УЖЕ в эскроу (reserved при создании),
-      //    поэтому у продавца её повторно НЕ списываем; для buy-ордера списываем сейчас.
-      if (isBuyOrder) {
-        let ch; try { ch = await chargeEntry(seller, amount, 'survivors_p2p_settle_sell'); } catch (_) { ch = { ok: false, bal: 0 }; }
-        if (!ch.ok) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'seller_insufficient_gold', bal: ch.bal || 0 })); return; }
-      }
-      // 3) Внутренний TON: для sell — списываем у покупателя (пред-проверено); для buy — уже в эскроу
-      //    (списан при создании ордера), поэтому НЕ трогаем. Продавцу начисляем sellerGets в обоих случаях.
-      if (!isBuyOrder && !tonCharge(buyer, buyerPays)) {
-        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: 'buyer_insufficient_ton' })); return;
-      }
-      tonCredit(seller, sellerGets);
-      // 4) Голда покупателю (для sell — из эскроу продавца; для buy — только что списанная у продавца).
-      let buyerGold = 0; try { buyerGold = await credit(buyer, amount, 'survivors_p2p_settle_buy'); } catch (_) {}
-      if (o.reserved) o.reserved = false;
-      o.status = 'filled'; o.filledTs = Date.now(); o.filledBy = actor;
-      o.settle = { buyer, seller, amount, gross, fee, buyerPays, sellerGets };
-      try { fs.writeFileSync(P2P_FILE, JSON.stringify(p2pOrders, null, 2)); } catch (_) {}
-      p2pNudge(isBuyOrder ? 1 : -1);
-      console.log('[mp] P2P SETTLE oid=' + oid + ' side=' + o.side + ' buyer=' + buyer + ' seller=' + seller + ' gold=' + amount + ' buyerPays=' + buyerPays.toFixed(6) + ' sellerGets=' + sellerGets.toFixed(6) + ' (внутр. TON)');
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, side: o.side, amount, buyerPays, sellerGets, sellerTon: tonBalOf(seller), buyerTon: tonBalOf(buyer), buyerGold }));
-    } catch (_jv) { console.error('[mp] p2p/settle', _jv && _jv.stack); try { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"ok":false}'); } } catch (_) {} }   // Джарвис 18.10 (дыры): битое поле тела не роняет процесс мира
-    });
-    return;
-  }
-  // Прокачка Supreme Commander в Crownville -> отражается на рыцаре CS.
-  if (req.url && req.url.startsWith('/commander/')) { const id = decodeURIComponent(req.url.slice('/commander/'.length)); let c = null; try { c = await getCommander(id); } catch (_) {} res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id, commander: c })); return; }
-  // Полные параметры героев Crownville -> экран «Параметры» + NFT-реликт/подсветка.
-  if (req.url && req.url.startsWith('/herostats/')) { const id = decodeURIComponent(req.url.slice('/herostats/'.length)); let s = null; try { s = await getHeroStats(id); } catch (_) {} res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id, stats: s })); return; }
-  res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Crownville Survivors MP relay. rooms=' + rooms.size + ' economy=' + ECONOMY);
+  res.writeHead(200, { 'content-type': 'text/plain' }); res.end('Lands world server.');
 });
-const wss = new WebSocketServer({ server });
-// Heartbeat: пингуем клиентов, мёртвые (без pong) — terminate (сработает close -> удалит игрока).
-setInterval(() => { wss.clients.forEach((c) => { if (c.isAlive === false) { try { c.terminate(); } catch (_) {} return; } c.isAlive = false; try { c.ping(); } catch (_) {} }); }, 25000);
-
-wss.on('connection', (ws) => {
-  ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
-  let room = null; let self = null;
-
-  ws.on('message', async (buf) => {
-    let m; try { m = JSON.parse(String(buf)); } catch (_) { return; }
-    try {   // Джарвис 18.10 (дыры): битый тип поля WS-сообщения не роняет процесс мира (сеть выше — backstop)
-
-    if (m.t === 'createroom') {
-      const jid = String(m.id || '');
-      const code = randCode();
-      const r = makeRoom(code, { mobs: m.mobs, maxPlayers: m.maxPlayers, entry: m.entry, winners: m.winners, creatorId: jid || ADMIN_ID });
-      rooms.set(code, r);
-      console.log('[mp] CREATEROOM ' + code + ' by "' + jid + '" mobs=' + r.mobs + ' max=' + r.maxPlayers + ' entry=' + r.entry);
-      send(ws, { t: 'roomcreated', code, mobs: r.mobs, maxPlayers: r.maxPlayers, entry: r.entry });
-      return;
-    }
-
-    if (m.t === 'join') {
-      const code = String(m.room || 'main');
-      // Турнир по пропускам: вход в комнату TOURNEY_CODE только с валидным пропуском.
-      let tourneyPass = null;
-      if (code === TOURNEY_CODE) {
-        const pc = checkPass(m.pass, m.id);
-        if (!pc.ok) { send(ws, { t: 'nopass', error: pc.err }); return; }
-        tourneyPass = pc;
-        // комната турнира — кастомного типа: без ботов, топ-3 сплит, вместимость = число пропусков
-        room = openRoom(TOURNEY_CODE, { entry: TOURNEY_ENTRY, winners: 3, mobs: true, creatorId: ADMIN_ID, maxPlayers: Math.max(2, Object.keys(PASSES).length || MAX_PLAYERS) });
-        room.tourney = true;
-        // запланированный старт (если задан): один таймер на комнату
-        if (TOURNEY_START > 0 && !room.tourneyTimer && room.status === 'lobby') {
-          const wait = TOURNEY_START - Date.now();
-          room.startAt = TOURNEY_START;
-          if (wait <= 0) startMatch(room, true);
-          else room.tourneyTimer = setTimeout(() => startMatch(room, true), Math.min(wait, 2 ** 31 - 1));
-        }
-      } else {
-        room = openRoom(code);
-      }
-      if (!room) { send(ws, { t: 'roomgone', code }); room = openRoom('main'); } // кастомная не найдена -> в главную
-      const jid = String(m.id || '');
-      if (kgBanned(jid)) { try { ws.close(); } catch (_) {} return; }   // Claude 23.11: заблокированные id
-      for (const [pid, p] of [...room.players]) { if (p.ws !== ws && p.ws.readyState !== 1) { room.players.delete(pid); broadcast(room, { t: 'player_left', pid }); } } // чистим призраков (мёртвые ws)
-      if (jid) for (const [pid, p] of [...room.players]) { if (p.id === jid) { p.dedup = true; room.players.delete(pid); try { if (p.ws !== ws && p.ws.readyState === 1) p.ws.close(); } catch (_) {} broadcast(room, { t: 'player_left', pid }); } }
-      // Пропуск = билет: в турнире игрок сразу «оплачен» (без списания голды), первый вход привязывает пропуск к id.
-      if (tourneyPass) { if (!tourneyPass.rec.usedBy) { tourneyPass.rec.usedBy = jid; savePasses(); console.log('[mp] PASS ' + tourneyPass.key + ' (' + tourneyPass.rec.clan + ') -> id="' + jid + '"'); } if (jid) room.paidIds.add(jid); }
-      const alreadyPaid = (jid && room.paidIds.has(jid)) || !!tourneyPass;
-      const paid = !ECONOMY ? true : !!alreadyPaid;
-      self = { pid: nextPid++, id: jid, name: String(m.name || 'Player').slice(0, 24), hero: String(m.hero || 'knight'), photo: String(m.photo || ''), ws, x: 0, z: 0, yaw: 0, hp: 100, maxHp: 100, anim: '', alive: true, place: 0, paid, rewarded: false, inMatch: false, clan: (tourneyPass && tourneyPass.rec) ? tourneyPass.rec.clan : null };
-      room.players.set(self.pid, self);
-      const jbal = await balOf(jid);
-      send(ws, { t: 'joined', roomCode: room.code, self: self.pid, players: roster(room), status: room.status, coins: jbal, entry: room.entry, economy: ECONOMY, pool: room.pool, admin: isStarter(room, jid), custom: room.custom, mobs: room.mobs, maxPlayers: room.maxPlayers, tourney: !!room.tourney, startAt: room.tourney ? (room.startAt || 0) : undefined, clan: tourneyPass ? tourneyPass.rec.clan : undefined });
-      broadcast(room, { t: 'player_join', player: { pid: self.pid, id: self.id, name: self.name, hero: self.hero, photo: self.photo, paid: !!paid, real: true } }, self.pid);
-      console.log('[mp] JOIN room=' + room.code + ' pid=' + self.pid + ' id="' + jid + '" status=' + room.status + ' paid=' + paid);
-      broadcast(room, poolMsg(room));
-      // Турнир стартует по расписанию/по кнопке админа — авто-стартом по числу игроков НЕ запускаем.
-      if (room.status === 'lobby' && !room.tourney) maybeStart(room);
-      else if (room.status === 'lobby' && room.tourney) broadcast(room, { t: 'lobby', startInMs: room.startAt ? Math.max(0, room.startAt - Date.now()) : 0, players: roster(room), tourney: true });
-      else { send(ws, { t: 'lobby', startInMs: 0, players: roster(room), waiting: true }); if (room.voiceLink) send(ws, { t: 'voice', url: room.voiceLink }); }
-      return;
-    }
-    if (!room || !self) return;
-
-    if (m.t === 'pay') {
-      if (room.status !== 'lobby') { send(ws, { t: 'pool', pool: room.pool, entry: room.entry, ready: readyCount(room), players: roster(room), busy: true }); return; }
-      if (!ECONOMY || self.paid) { send(ws, { t: 'balance', coins: getBal(self.id) }); return; }
-      if (self.paying) return; // дебет уже в полёте — игнорируем дабл-клик
-      self.paying = true;
-      let pr;
-      try { pr = await chargeEntry(self.id, room.entry); } finally { self.paying = false; }
-      if (!pr.ok) { send(ws, { t: 'nofunds', coins: pr.bal, entry: room.entry, error: pr.err }); return; }
-      // Пока шёл сетевой дебет, бой мог стартовать (таймер) и выкинуть игрока — тогда возвращаем ставку,
-      // чтобы не списать голду без боя. Игрок остаётся в свежем лобби и оплатит следующий заход.
-      if (room.status !== 'lobby' || !room.players.has(self.pid)) {
-        const nb = await credit(self.id, room.entry, 'survivors_refund_late');
-        send(ws, { t: 'nofunds', coins: nb, entry: room.entry, error: 'toolate' });
-        console.log('[mp] PAY-LATE refunded id="' + self.id + '" entry=' + room.entry + ' room=' + room.code);
-        return;
-      }
-      room.pool += room.entry; room.paidIds.add(self.id); self.paid = true;
-      send(ws, { t: 'balance', coins: pr.bal, spent: room.entry, reason: 'entry' });
-      broadcast(room, poolMsg(room)); maybeStart(room);
-      return;
-    }
-    if (m.t === 'forcestart') { if (room.status === 'lobby' && isStarter(room, self.id)) startMatch(room, true); return; }
-    if (m.t === 'rtc') { const tgt = room.players.get(Number(m.to)); if (tgt) send(tgt.ws, { t: 'rtc', from: self.pid, kind: m.kind, data: m.data }); return; }
-    if (m.t === 'speaking') { broadcast(room, { t: 'speaking', pid: self.pid, on: !!m.on }, self.pid); return; }
-    if (m.t === 'von') { broadcast(room, { t: 'von', pid: self.pid }, self.pid); return; }
-    if (m.t === 'attack') { broadcast(room, { t: 'attack', pid: self.pid, yaw: m.yaw }, self.pid); return; }
-    if (m.t === 'ehit') { if (!room.srvCombat && room.esim) { try { const d = applyEnemyHit(room, Number(m.eid), Number(m.dmg), Date.now()); if (d) broadcast(room, { t: 'edead', eid: d.eid, x: d.x, z: d.z, xp: d.xp }); } catch (e) { /* */ } } return; }
-    if (m.t === 'cstats') { if (room.srvCombat && room.esim) { try { setPlayerCombat(room, self, m); console.log('[cstats] pid=' + self.pid + ' dmg=' + m.damage + ' maxHp=' + m.maxHp); } catch (e) { /* */ } } return; }
-    if (m.t === 'chat') { const txt = String(m.text || '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 200); if (txt) broadcast(room, { t: 'chat', pid: self.pid, name: self.name, text: txt }, self.pid); return; }
-    if (m.t === 'state') { self.x = m.x; self.z = m.z; self.yaw = m.yaw; self.anim = m.anim || ''; if (!room.srvCombat) { self.hp = m.hp; self.maxHp = m.maxHp || self.maxHp; if (m.alive === false) self.alive = false; } return; }
-    if (m.t === 'heal') { if (room.srvCombat && self.alive) { const now = Date.now(); if (!self._healWin || now - self._healWin > 1000) { self._healWin = now; self._healSum = 0; } let amt = Math.max(0, Math.min(Number(m.amount) || 0, self.maxHp)); amt = Math.min(amt, Math.max(0, self.maxHp * 0.6 - (self._healSum || 0))); self._healSum = (self._healSum || 0) + amt; self.hp = Math.min(self.maxHp, (self.hp || 0) + amt); } return; }
-    if (m.t === 'damage') { const tgt = room.players.get(m.target); if (tgt) { tgt.lastHitBy = self.pid; tgt.lastHitAt = Date.now(); if (room.srvCombat) tgt.hp = Math.max(0, (tgt.hp || 0) - (Number(m.dmg) || 0)); send(tgt.ws, { t: 'damage', from: self.pid, dmg: m.dmg }); } return; }
-    if (m.t === 'dead') { if (room.srvCombat) return; self.alive = false; self.place = aliveReal(room) + 1; broadcast(room, { t: 'player_dead', pid: self.pid }); endIfDone(room); return; }
-    if (m.t === 'result') {
-      if (!ECONOMY || self.rewarded) return;
-      self.rewarded = true;
-      // Одиночная игра: реальный игрок один — возвращаем только его ставку, без наград/бонусной голды.
-      if ((room.participants || 0) <= 1) {
-        const refund = self.paid ? room.entry : 0;
-        room.pool = Math.max(0, room.pool - refund);
-        const nb = (self.id && refund > 0) ? await credit(self.id, refund, 'survivors_refund') : await balOf(self.id);
-        send(ws, { t: 'balance', coins: nb, gained: refund, reason: 'result' });
-        console.log('[mp] RESULT solo room=' + room.code + ' id="' + self.id + '" refund=' + refund);
-        return;
-      }
-      const kills = Math.max(0, Math.min(30, room.srvCombat ? (self.kills || 0) : (Number(m.kills) || 0)));
-      const place = self.place > 0 ? self.place : 1; // место — по порядку смерти (сервер), не с клиента
-      let pay = kills * KILL_REWARD;
-      const _split = splitFor(room);
-      const _base = room.startPool || room.pool;
-      if (place >= 1 && place <= _split.length) pay += Math.floor(_base * _split[place - 1]);
-      pay = Math.min(pay, room.pool);
-      room.pool = Math.max(0, room.pool - pay);
-      const gold = Math.max(0, Math.min(5000, Math.floor(Number(m.gold) || 0)));
-      pay += gold;
-      const nb = (self.id && pay > 0) ? await credit(self.id, pay, 'survivors_reward') : await balOf(self.id);
-      send(ws, { t: 'balance', coins: nb, gained: pay, reason: 'result' });
-      console.log('[mp] RESULT room=' + room.code + ' id="' + self.id + '" place=' + place + ' kills=' + kills + ' pay=' + pay);
-      return;
-    }
-    } catch (_jvWs) { try { console.error('[mp] ws msg', _jvWs && _jvWs.stack); } catch (_) {} }   // Джарвис 18.10 (дыры)
-  });
-
-  ws.on('close', async () => {
-    if (!room || !self) return;
-    room.players.delete(self.pid);
-    if (ECONOMY && room.status === 'lobby' && self.paid && !self.dedup && self.id && room.paidIds.has(self.id)) { await credit(self.id, room.entry, 'survivors_refund'); room.pool = Math.max(0, room.pool - room.entry); room.paidIds.delete(self.id); }
-    console.log('[mp] LEAVE room=' + room.code + ' pid=' + self.pid + ' leftSize=' + room.players.size);
-    broadcast(room, { t: 'player_left', pid: self.pid });
-    if (room.players.size === 0) {
-      if (room.lobbyTimer) { clearTimeout(room.lobbyTimer); room.lobbyTimer = null; }
-      if (room.endResetTimer) { clearTimeout(room.endResetTimer); room.endResetTimer = null; }
-      if (room.custom) { if (room.graceTimer) clearTimeout(room.graceTimer); room.graceTimer = setTimeout(() => { if (room.players.size === 0) { rooms.delete(room.code); console.log('[mp] custom room ' + room.code + ' removed (grace)'); } }, CUSTOM_GRACE_MS); console.log('[mp] custom room ' + room.code + ' empty -> grace ' + (CUSTOM_GRACE_MS / 1000) + 's'); } // кастомную пустую держим ещё grace
-      else if (room.instance) { rooms.delete(room.code); console.log('[mp] instance ' + room.code + ' removed (empty)'); }
-      else { room.status = 'lobby'; room.pool = 0; room.paidIds = new Set(); }
-    } else {
-      if (room.status === 'lobby') { broadcast(room, poolMsg(room)); maybeStart(room); }
-      endIfDone(room);
-    }
-  });
-});
-
-setInterval(() => {
-  for (const room of rooms.values()) {
-    if (room.status !== 'active') continue;
-    if (room.esim) {
-      try {
-        const { eDeaths, pDeaths } = stepEnemySim(room, Date.now());
-        for (const d of eDeaths) broadcast(room, { t: 'edead', eid: d.eid, x: d.x, z: d.z, xp: d.xp, by: d.by });
-        for (const pid of pDeaths) { const pp = room.players.get(pid); if (pp) pp.place = aliveReal(room) + 1; broadcast(room, { t: 'player_dead', pid }); broadcast(room, { t: 'killfeed', text: (pp && pp.name ? pp.name : 'Игрок') + ' выбыл' }); }
-        broadcast(room, { t: 'enemies', e: serializeEnemies(room) });
-        if (pDeaths.length) endIfDone(room);
-      } catch (e) { console.error('[esim] step', e.message); }
-    }
-    if (room.bots) {
-      try {
-        const bd = stepBots(room, Date.now(), aliveReal(room));
-        for (const d of bd) { broadcast(room, { t: 'botdead', bid: d.bid, x: d.x, z: d.z }); broadcast(room, { t: 'killfeed', text: (d.by || 'Зона') + ' ▸ ' + (d.name || 'бот') }); }
-        broadcast(room, { t: 'bots', b: serializeBots(room) });
-        if (bd.length) endIfDone(room);
-      } catch (e) { console.error('[bots] step', e.message); }
-    }
-    const states = [...room.players.values()].filter((p) => p.inMatch).map((p) => ({ pid: p.pid, x: p.x, z: p.z, yaw: p.yaw, hp: p.hp, maxHp: p.maxHp, anim: p.anim, alive: p.alive, kills: p.kills || 0 }));
-    broadcast(room, { t: 'states', players: states });
-    if (room.replay) {
-      room.replay.acc += NET_TICK_MS;
-      if (room.replay.acc >= 100 && room.replay.frames.length < 4200) {
-        room.replay.acc = 0;
-        room.replay.frames.push({
-          t: Date.now() - room.replay.startMs,
-          p: states.map((st) => [st.pid, Math.round(st.x * 100) / 100, Math.round(st.z * 100) / 100, Math.round(st.yaw * 100) / 100, Math.round(st.hp), st.alive ? 1 : 0]),
-          e: serializeEnemies(room) || [],
-        });
-      }
-    }
-  }
-}, NET_TICK_MS);
-
-server.listen(PORT, () => console.log('[mp] Crownville Survivors MP (multi-room) on :' + PORT + ' (economy=' + ECONOMY + ')'));
+server.listen(PORT, () => console.log('[mp] Lands world server on :' + PORT));

@@ -239,7 +239,6 @@ export function whBtnOk(): boolean { return !!V?.wh && !!whMkt(); }
 export function whGoods(): Record<string, number> | null { return V?.wh ? V.wh.st : null; }
 /** OWN-SELL (Дрон 24.11): сколько своего товара на складе — только его можно выставить (лот, прилавок). */
 export function whMy(g: string): number { return V?.wh ? Math.min(Math.floor(V.wh.my?.[g] || 0), Math.floor(V.wh.st[g] || 0)) : 0; }
-export function whLv(): number { return V?.wh ? Math.max(1, Number(V.wh.lv) || 1) : 0; }   // Дрон 09.11: уровень склада — размер лота
 /** Перечитать склад после выставления/снятия лота. */
 export function whRefresh(): Promise<unknown> { return call({ op: 'view' }); }
 /** Блок торгового склада в окне рынка (market.ts): покупка, открыть, улучшить, со склада на прилавок своего торговца здесь. */

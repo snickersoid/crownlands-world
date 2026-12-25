@@ -74,9 +74,6 @@ const goldFixTree = (n: Node): void => {
   fix(el); el.querySelectorAll('[title],[placeholder],[aria-label]').forEach(fix);
 };
 const CE_HOOKS: Array<(pt: Record<string, number>) => void> = [];
-export const ceK = (): number => CE_K;
-export const ceActive = (): boolean => CE_ACT;
-export const cePk = (): CePk | null => CE_PK;
 export const ceToA = (r: number): number => Math.max(0, Math.floor((Number(r) || 0) / CE_K + 1e-9));
 export const ceToR = (a: number): number => Math.max(0, Math.round((Number(a) || 0) * CE_K));
 /** Для сумм, которые сервер держит в реальных центах (рынок, аренда, гильдия между игроками): подставить в текст игры, где число потом проходит fmtCe. */

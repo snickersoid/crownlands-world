@@ -12,7 +12,6 @@ try {
   d.remove();
 } catch { /* */ }
 
-export const uizLegacyRect = legacy;
 
 if (legacy) {
   const P = Element.prototype;

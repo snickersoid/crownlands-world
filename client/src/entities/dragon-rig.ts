@@ -409,8 +409,6 @@ export class DragonRig {
     this.gazeYaw = Math.max(-55, Math.min(55, yawDeg));
     this.gazePitch = Math.max(-35, Math.min(40, pitchDeg));
   }
-  /** CUB-LIVE: снять взгляд — голова снова гуляет по рисунку рига. */
-  clearGaze(): void { this.gazeOn = false; }
 
   private static readonly THREAT_HZ = 1.15;  // частота угрожающих взмахов, циклов/с
   private static readonly DOWN_FRAC = 0.4;   // доля цикла на downstroke (быстрый, мощный)
